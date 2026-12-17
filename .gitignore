@@ -1,0 +1,5 @@
+.pio/
+.vscode/
+simulador/build/
+simulador/capturas/
+simulador/w64devkit/
