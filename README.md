@@ -76,6 +76,20 @@ pressão de óleo e de combustível (PS-10), sonda lambda banda larga, chave de 
    (principalmente temperatura do óleo e pressões).
 4. **Upload**. O `platformio.ini` já usa a partição `huge_app.csv`, porque o Bluetooth clássico ocupa bastante espaço.
 
+Build conferido com o core Arduino-ESP32 2.0.17: usa uns 1,29 MB de flash (de 3 MB) e 43 KB de RAM fixa,
+mais 30 KB do buffer de desenho. As versões da plataforma e da FastLED ficam travadas no `platformio.ini`.
+
+### Robustez
+
+- **Watchdog**: se o loop (tela, avisos, LEDs) ficar 5 s parado, o ESP32 reinicia sozinho (`WDT_SEGUNDOS` no `config.h`).
+- **Bluetooth**: a conexão com a Speeduino roda numa tarefa separada, então a tela não congela enquanto tenta
+  conectar (a tentativa pode levar até 10 s) e reconecta sozinha se cair.
+- **Pacotes**: depois de cada resposta, espera a linha ficar em silêncio antes do próximo pedido, para nunca
+  ler um pacote deslocado (o comando `'A'` não tem checksum).
+- **Memória**: nada de `String` nem alocação durante o uso; só o buffer de desenho é alocado, uma vez, na partida.
+- **Monitor serial** (115200): na partida mostra o motivo do último reset (queda de tensão, watchdog, erro) e,
+  a cada 10 s, quadros por segundo, quadro mais lento, memória livre e quanto sobra da pilha do loop.
+
 ## Como o desenho funciona
 
 A tela inteira é descrita numa struct `Cena`. A cada quadro o firmware monta a cena nova, compara com a que

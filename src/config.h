@@ -9,6 +9,8 @@ static uint8_t MAC_SPEEDUINO[6] = {0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33};
 #define TIMEOUT_PEDIDO_MS       300  // pediu 'A' e não veio resposta: pede de novo
 #define ESPERA_PACOTE_MS         60  // depois do 'A' de resposta, espera o resto do pacote
 #define RECONECTAR_A_CADA_MS   3000
+#define WDT_SEGUNDOS              5  // loop parado por esse tempo = o ESP32 reinicia sozinho
+#define SILENCIO_MS              25  // linha quieta por esse tempo antes de um novo pedido
 
 // ---------------- Pacote do comando 'A' ----------------
 // Layout antigo (o mesmo que o firmware atual usa). Se a sua Speeduino for de outra versão,

@@ -12,10 +12,10 @@ ASCII = ''.join(chr(c) for c in range(32, 127))
 ACENTOS = 'ÁÂÃÀÇÉÊÍÓÔÕÚáâãàçéêíóôõú°λ·'
 NUMS = '0123456789.-+ °'
 FONTES = [  # nome, arquivo, tamanho em px, caracteres
-    ('B10', BOLD, 10, ASCII + ACENTOS), ('B11', BOLD, 11, ASCII + ACENTOS), ('B13', BOLD, 13, ASCII + ACENTOS),
-    ('B15', BOLD, 15, ASCII + ACENTOS), ('B19', BOLD, 19, ASCII + ACENTOS), ('B24', BOLD, 24, ASCII + ACENTOS),
-    ('N15', OBL, 15, ASCII + '°λ'), ('N24', OBL, 24, NUMS), ('N34', OBL, 34, NUMS),
-    ('N52', OBL, 52, NUMS), ('N70', OBL, 70, NUMS + 'xVλ'),
+    ('F_B10', BOLD, 10, ASCII + ACENTOS), ('F_B11', BOLD, 11, ASCII + ACENTOS), ('F_B13', BOLD, 13, ASCII + ACENTOS),
+    ('F_B15', BOLD, 15, ASCII + ACENTOS), ('F_B19', BOLD, 19, ASCII + ACENTOS), ('F_B24', BOLD, 24, ASCII + ACENTOS),
+    ('F_N15', OBL, 15, ASCII + '°λ'), ('F_N24', OBL, 24, NUMS), ('F_N34', OBL, 34, NUMS),
+    ('F_N52', OBL, 52, NUMS), ('F_N70', OBL, 70, NUMS + 'xVλ'),
 ]
 
 def pack4(alpha):  # lista de 0..255 -> bytes 4bpp (2 pixels por byte, o primeiro nos 4 bits altos)

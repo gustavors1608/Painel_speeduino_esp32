@@ -17,6 +17,10 @@
 #include "config.h"
 #include "fontes.h"
 #include "icones.h"
+#ifndef SIMULADOR_PC
+#include <esp_task_wdt.h>
+#include <esp_system.h>
+#endif
 
 TFT_eSPI tft = TFT_eSPI();
 TFT_eSprite spr = TFT_eSprite(&tft);
@@ -151,7 +155,7 @@ static void desenha_mapa(int x, int y, uint32_t cor, const char* letra) {  // qu
   if (!visivel(x, y, 24, 24)) return;
   spr.drawRoundRect(x + 1, y + 2, 22, 20, 3, c16(cor));
   spr.drawRoundRect(x + 2, y + 3, 20, 18, 2, c16(cor));
-  texto(x + 12, y + 17, letra, B13, cor, CENTRO);
+  texto(x + 12, y + 17, letra, F_B13, cor, CENTRO);
 }
 static void desenha_icone(int ic, int x, int y, uint32_t cor, uint8_t opac = 255, int n = 24) {
   if (ic == IC_MAPA_E) { desenha_mapa(x, y, cor, "E"); return; }
@@ -188,8 +192,8 @@ static bool tela_valida = false;
 enum { EST_OK, EST_ATENCAO, EST_CRITICO, EST_APAGADO };
 enum { MODO_ESQUELETO, MODO_NORMAL };
 struct DialG { int cx, cy, R; const Fonte* f; int px; uint32_t cor; const char* rotulo; const char* unidade; };
-static const DialG DG[3] = {{82, 150, 62, &N34, 34, K_CYA, "LAMBDA", "λ"}, {240, 148, 86, &N52, 52, K_CYA, "TURBO", "BAR"},
-                            {398, 150, 62, &N34, 34, K_GRN, "P. ÓLEO", "BAR"}};
+static const DialG DG[3] = {{82, 150, 62, &F_N34, 34, K_CYA, "LAMBDA", "λ"}, {240, 148, 86, &F_N52, 52, K_CYA, "TURBO", "BAR"},
+                            {398, 150, 62, &F_N34, 34, K_GRN, "P. ÓLEO", "BAR"}};
 static const char* const ROTULO_CARD[5] = {"CABEÇOTE", "T. ÓLEO", "P. COMB.", "AR", "BATERIA"};
 static const int ARCO_INI = 55, ARCO_FIM = 305;  // graus da TFT_eSPI (0 = embaixo, sentido horário)
 
@@ -242,8 +246,8 @@ static void desenha_dial(int i, const DialC& d) {
   uint32_t cv = d.est == EST_ATENCAO ? K_AMB : d.est == EST_CRITICO ? K_RED : d.est == EST_APAGADO ? K_NUM_OFF : K_W;
   int base = cy + (int)(g.px * 0.32f);
   texto(cx, base, d.txt, *g.f, cv, CENTRO);
-  texto(cx, base + 18, g.rotulo, B11, K_LBL, CENTRO);
-  texto(cx, cy - (int)(g.px * 0.45f), g.unidade, B11, K_LBL, CENTRO);
+  texto(cx, base + 18, g.rotulo, F_B11, K_LBL, CENTRO);
+  texto(cx, cy - (int)(g.px * 0.45f), g.unidade, F_B11, K_LBL, CENTRO);
 }
 
 // ---------------- cartões ----------------
@@ -264,9 +268,9 @@ static void desenha_card(int i, const CardC& c) {
   spr.drawRoundRect(x, y, w, h, 3, c16(borda));
   if (c.est == EST_ATENCAO) spr.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 2, c16(borda));
   if (c.modo == MODO_ESQUELETO) return;
-  texto(x + w / 2, y + 15, ROTULO_CARD[i], B10, c.est == EST_CRITICO ? K_W : K_LBL, CENTRO);
+  texto(x + w / 2, y + 15, ROTULO_CARD[i], F_B10, c.est == EST_CRITICO ? K_W : K_LBL, CENTRO);
   uint32_t cv = c.est == EST_ATENCAO ? K_AMB : c.est == EST_APAGADO ? K_NUM_OFF : K_W;
-  texto(x + w / 2, y + 44, c.txt, N24, cv, CENTRO);
+  texto(x + w / 2, y + 44, c.txt, F_N24, cv, CENTRO);
 }
 
 // ---------------- topo ----------------
@@ -278,14 +282,14 @@ static void desenha_topo(const Cena& c) {
   if (c.chip) {
     uint32_t cor = c.chip == 2 ? K_ECO : c.chip == 1 ? K_SPT : K_CARD_BORDA;
     spr.fillSmoothRoundRect(436, 6, 40, 22, 3, c16(cor), 0x00FFFFFF);
-    if (c.chip < 3) texto(456, 22, c.chip == 2 ? "ECO" : "SPT", B11, K_W, CENTRO);
+    if (c.chip < 3) texto(456, 22, c.chip == 2 ? "ECO" : "SPT", F_B11, K_W, CENTRO);
   }
 }
 
 // ---------------- faixa (aviso no meio da tela) ----------------
 static int largura_faixa(const FaixaC& f) {
-  int w = (f.icone != IC_NENHUM ? 54 : 30) + largura_texto(f.txt, B13);
-  if (f.sub[0]) w += largura_texto(f.sub, N15) + 18;
+  int w = (f.icone != IC_NENHUM ? 54 : 30) + largura_texto(f.txt, F_B13);
+  if (f.sub[0]) w += largura_texto(f.sub, F_N15) + 18;
   return w < 220 ? 220 : w;
 }
 static void ret_faixa(const FaixaC& f, int& x, int& y, int& w, int& h) {
@@ -299,8 +303,8 @@ static void desenha_faixa(const FaixaC& f) {
   spr.fillSmoothRoundRect(x, y, lw, 34, 4, c16(f.cor), 0x00FFFFFF);
   int tx = x + 16;
   if (f.icone != IC_NENHUM) { desenha_icone(f.icone, x + 10, y + 5, f.cor_txt); tx = x + 40; }
-  texto(tx, y + 22, f.txt, B13, f.cor_txt);
-  if (f.sub[0]) texto(x + lw - 14, y + 23, f.sub, N15, f.cor_txt, DIR);
+  texto(tx, y + 22, f.txt, F_B13, f.cor_txt);
+  if (f.sub[0]) texto(x + lw - 14, y + 23, f.sub, F_N15, f.cor_txt, DIR);
   if (f.barra >= 0) {
     spr.fillRect(x + 3, y + 29, lw - 6, 3, c16(mistura(f.cor, K_PRETO, 0.35f)));
     spr.fillRect(x + 3, y + 29, f.barra, 3, c16(mistura(f.cor, f.cor_txt, 0.85f)));
@@ -309,7 +313,7 @@ static void desenha_faixa(const FaixaC& f) {
   if (f.mais) {
     spr.fillSmoothRoundRect(x + lw + 6, y + 4, 26, 26, 3, c16(f.cor), 0x00FFFFFF);
     char b[6]; snprintf(b, sizeof b, "+%d", f.mais);
-    texto(x + lw + 19, y + 22, b, B13, f.cor_txt, CENTRO);
+    texto(x + lw + 19, y + 22, b, F_B13, f.cor_txt, CENTRO);
   }
 }
 
@@ -330,22 +334,24 @@ static void desenha_crit(const CritC& c) {
   if (!visivel(38, 50, 404, 204)) return;
   spr.fillRect(38, 50, 404, 204, vm);
   spr.fillRect(41, 86, 398, 165, c16(K_CAIXA));
-  texto(240, 75, "ALERTA CRÍTICO", B15, K_W, CENTRO);
+  texto(240, 75, "ALERTA CRÍTICO", F_B15, K_W, CENTRO);
   if (c.mais) {
     spr.fillRoundRect(396, 58, 36, 22, 3, c16(mistura(K_RED, K_PRETO, 0.35f)));
-    char b[6]; snprintf(b, sizeof b, "+%d", c.mais); texto(414, 74, b, B13, K_W, CENTRO);
+    char b[6]; snprintf(b, sizeof b, "+%d", c.mais); texto(414, 74, b, F_B13, K_W, CENTRO);
   }
   desenha_icone(c.icone, 62, 112, K_RED, 255, 77);
-  texto(160, 122, c.tit, strlen(c.tit) > 18 ? B19 : B24, K_W);
-  texto(160, 192, c.val, N70, K_RED);
-  if (c.un[0]) texto(160 + largura_texto(c.val, N70) + 10, 192, c.un, B19, K_LBL);
-  texto(160, 230, c.dica, B13, K_LBL);
+  texto(160, 122, c.tit, strlen(c.tit) > 18 ? F_B19 : F_B24, K_W);
+  texto(160, 192, c.val, F_N70, K_RED);
+  if (c.un[0]) texto(160 + largura_texto(c.val, F_N70) + 10, 192, c.un, F_B19, K_LBL);
+  texto(160, 230, c.dica, F_B13, K_LBL);
 }
 
 // ---------------- desenha a cena numa área ----------------
+static int linhas_buf = 0;  // altura do buffer de desenho que conseguiu ser criado
 static void desenha_area(const Cena& c, int x0, int y0, int w, int h) {
-  for (int y = y0; y < y0 + h; y += LINHAS_BUFFER) {
-    int hs = std::min(LINHAS_BUFFER, y0 + h - y);
+  if (linhas_buf <= 0) return;  // sem buffer de desenho (faltou memória)
+  for (int y = y0; y < y0 + h; y += linhas_buf) {
+    int hs = std::min(linhas_buf, y0 + h - y);
     CX0 = x0; CY0 = y; CX1 = x0 + w; CY1 = y + hs;
     spr.setViewport(-x0, -y, x0 + w, y + hs, true);
     fundo_preto = c.preto;
@@ -435,6 +441,7 @@ static bool teve_dados = false;
 static uint8_t pk[PK_TAM];
 
 static void processa_pacote(int n) {
+  if (n < PK_TAM) memset(pk + n, 0, PK_TAM - n);  // nada de sobra do pacote anterior misturada
   auto u16 = [&](int i) { return (uint16_t)(pk[i] | (pk[i + 1] << 8)); };
   float baro = pk[PK_BARO] ? pk[PK_BARO] : 100;
   bruto.rpm = u16(PK_RPM);
@@ -462,29 +469,41 @@ static void processa_pacote(int n) {
   teve_dados = true;
 }
 
+// Pedido e resposta do comando 'A'. Não tem checksum, então o cuidado é nunca começar a ler
+// no meio de um pacote: depois de cada resposta (ou de um pedido sem resposta) a linha precisa
+// ficar em silêncio por SILENCIO_MS antes do próximo 'A'. Sem isso, o resto de um pacote maior
+// que PK_TAM, ou uma resposta atrasada, pode ter um byte 0x41 ('A') lido como início de pacote,
+// e todos os valores sairiam deslocados.
 static void comunicacao() {
-  static bool pediu = false, recebendo = false;
-  static uint32_t t_pedido = 0, t_resposta = 0;
-  if (!SerialBT.connected()) { pediu = recebendo = false; return; }
+  enum { LIVRE, PEDIU, RECEBENDO, DRENANDO };
+  static uint8_t estado = LIVRE;
+  static uint32_t t_pedido = 0, t_resposta = 0, t_ult_byte = 0;
+  if (!SerialBT.connected()) { estado = LIVRE; return; }
   uint32_t agora = millis();
-  if (recebendo) {
-    if (SerialBT.available() >= PK_TAM || agora - t_resposta > ESPERA_PACOTE_MS) {
-      int n = 0;
-      while (SerialBT.available() && n < PK_TAM) pk[n++] = SerialBT.read();
+  switch (estado) {
+    case RECEBENDO:
+      if (SerialBT.available() >= PK_TAM || agora - t_resposta > ESPERA_PACOTE_MS) {
+        int n = 0;
+        while (SerialBT.available() && n < PK_TAM) pk[n++] = SerialBT.read();
+        if (n >= 32) processa_pacote(n);
+        estado = DRENANDO; t_ult_byte = agora;
+      }
+      return;
+    case PEDIU:
+      while (SerialBT.available()) {
+        t_ult_byte = agora;
+        if (SerialBT.read() == 'A') { estado = RECEBENDO; t_resposta = agora; return; }
+      }
+      if (agora - t_pedido > TIMEOUT_PEDIDO_MS) { estado = DRENANDO; t_ult_byte = agora; }
+      return;
+    case DRENANDO:  // joga fora o que sobrar até a linha ficar quieta
+      while (SerialBT.available()) { SerialBT.read(); t_ult_byte = agora; }
+      if (agora - t_ult_byte >= SILENCIO_MS) estado = LIVRE;
+      return;
+    default:
       while (SerialBT.available()) SerialBT.read();
-      if (n >= 32) processa_pacote(n);
-      recebendo = pediu = false;
-    }
-    return;
+      SerialBT.write('A'); estado = PEDIU; t_pedido = agora;
   }
-  if (pediu) {
-    while (SerialBT.available()) {
-      if (SerialBT.read() == 'A') { recebendo = true; t_resposta = agora; return; }
-    }
-    if (agora - t_pedido > TIMEOUT_PEDIDO_MS) pediu = false;
-    return;
-  }
-  SerialBT.write('A'); pediu = true; t_pedido = agora;
 }
 
 // =====================================================================
@@ -568,7 +587,7 @@ static void mostra_acionamento(const char* txt, uint32_t cor, uint8_t icone, uin
 static uint32_t t_partida = 0;
 static float pico_turbo = 0; static uint32_t t_pico = 0;
 static uint32_t ult_txt = 0; static Dados mostrado = {};
-static uint32_t faixa_id_ant = 0, faixa_inicio = 0, flat_ate = 0, corte_ate = 0;
+static uint32_t faixa_id_ant = 0, faixa_inicio = 0, t_flat = 0, t_corte = 0;
 static FaixaC faixa_saindo = {}; static uint32_t faixa_saida = 0;
 
 static int16_t angulo(float frac) { return (int16_t)lroundf(ARCO_INI + (ARCO_FIM - ARCO_INI) * limita(frac)); }
@@ -633,11 +652,11 @@ static void monta_cena(uint32_t agora) {
     if (!sem_dados) {
       c.ic_cor[IC_SYNC] = AV[1].nivel ? (pisca(agora, 2) ? K_RED : K_OFF) : sincronizado ? K_GRN : K_OFF;
       c.ic_cor[IC_MOTOR] = algum_crit ? (pisca(agora, 2) ? K_RED : K_OFF) : erro_ecu ? K_AMB : K_OFF;
-      if (flat) flat_ate = agora + 600;
-      if (corte_giro) corte_ate = agora + 600;
+      if (flat) t_flat = agora;          // o ícone fica aceso mais 600 ms depois do último sinal
+      if (corte_giro) t_corte = agora;
       c.ic_cor[IC_LAUNCH] = launch ? K_BLU : K_OFF;
-      c.ic_cor[IC_FLAT] = agora < flat_ate ? K_BLU : K_OFF;
-      c.ic_cor[IC_LIMIT] = agora < corte_ate ? K_BLU : K_OFF;
+      c.ic_cor[IC_FLAT] = t_flat && agora - t_flat < 600 ? K_BLU : K_OFF;
+      c.ic_cor[IC_LIMIT] = t_corte && agora - t_corte < 600 ? K_BLU : K_OFF;
       if (launch && acion.ativo && acion.icone == IC_LAUNCH && agora - acion.inicio < 1500 && !pisca(agora, 3)) c.ic_cor[IC_LAUNCH] = K_OFF;
     }
   }
@@ -747,22 +766,86 @@ static void atualiza_leds(uint32_t agora) {
 }
 
 // =====================================================================
+// Segurança: watchdog, Bluetooth fora do loop e telemetria pela USB
+// =====================================================================
+#ifndef SIMULADOR_PC
+// O loop (tela, avisos, LEDs) é vigiado: se ficar WDT_SEGUNDOS sem passar pelo fim, o ESP32 reinicia
+// sozinho, em vez de deixar a tela congelada mostrando valores velhos.
+static void liga_watchdog() {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  esp_task_wdt_config_t cfg = {};
+  cfg.timeout_ms = WDT_SEGUNDOS * 1000; cfg.idle_core_mask = 1; cfg.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&cfg) != ESP_OK) esp_task_wdt_init(&cfg);
+#else
+  esp_task_wdt_init(WDT_SEGUNDOS, true);  // true = reinicia (o padrão do Arduino só escreve um aviso)
+#endif
+  esp_task_wdt_add(NULL);
+}
+static inline void alimenta_watchdog() { esp_task_wdt_reset(); }
+
+// SerialBT.connect() trava por até 10 s quando a Speeduino não responde. Por isso ela roda numa
+// tarefa separada, no núcleo 0 (o mesmo da pilha Bluetooth), e a tela continua animando.
+static void tarefa_bluetooth(void*) {
+  for (;;) {
+    if (!SerialBT.connected()) SerialBT.connect(MAC_SPEEDUINO);
+    vTaskDelay(pdMS_TO_TICKS(RECONECTAR_A_CADA_MS));
+  }
+}
+static void inicia_bluetooth() { xTaskCreatePinnedToCore(tarefa_bluetooth, "bt_conecta", 4096, nullptr, 1, nullptr, 0); }
+
+static const char* motivo_reset() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "ligou";
+    case ESP_RST_BROWNOUT: return "QUEDA DE TENSAO (brownout)";
+    case ESP_RST_PANIC: return "ERRO (panic)";
+    case ESP_RST_TASK_WDT: case ESP_RST_INT_WDT: case ESP_RST_WDT: return "WATCHDOG";
+    case ESP_RST_SW: return "reinicio por software";
+    default: return "outro";
+  }
+}
+// A cada 10 s, pela USB (115200): quadros por segundo, quadro mais lento, memória livre e pilha do loop.
+static void telemetria(uint32_t agora, uint32_t dur_quadro) {
+  static uint32_t t0 = 0, quadros = 0, pior = 0;
+  quadros++; if (dur_quadro > pior) pior = dur_quadro;
+  if (agora - t0 < 10000) return;
+  Serial.printf("[painel] %.1f quadros/s, pior %u ms | heap livre %u (min %u, maior bloco %u) | pilha do loop sobrando %u | BT %s\n",
+                quadros * 1000.0f / (agora - t0), (unsigned)pior, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+                (unsigned)ESP.getMaxAllocHeap(), (unsigned)uxTaskGetStackHighWaterMark(NULL), SerialBT.connected() ? "ok" : "desconectado");
+  t0 = agora; quadros = 0; pior = 0;
+}
+#else
+// Simulador: sem watchdog nem tarefas; a conexão "trava" o loop como antes (só 1,5 s).
+static void liga_watchdog() {}
+static inline void alimenta_watchdog() {}
+static void inicia_bluetooth() {}
+static void telemetria(uint32_t, uint32_t) {}
+#endif
+
+// =====================================================================
 void setup() {
   Serial.begin(115200);
+#ifndef SIMULADOR_PC
+  Serial.printf("\n[painel] partida, motivo do último reset: %s\n", motivo_reset());
+#endif
   tft.init();
   tft.setRotation(1);
   tft.fillScreen(TFT_BLACK);
   spr.setColorDepth(16);
-  if (!spr.createSprite(480, LINHAS_BUFFER)) Serial.println("Sem memória para o buffer de desenho");
+  // Buffer de desenho antes do Bluetooth (que ocupa muita RAM). Se faltar memória, tenta um menor.
+  for (int linhas = LINHAS_BUFFER; linhas >= 8 && !linhas_buf; linhas /= 2)
+    if (spr.createSprite(480, linhas)) linhas_buf = linhas;
+  if (linhas_buf != LINHAS_BUFFER) Serial.printf("[painel] buffer de desenho reduzido para %d linhas\n", linhas_buf);
   FastLED.addLeds<WS2811, LED_PIN, GRB>(leds, NUM_LEDS).setCorrection(TypicalLEDStrip);
   FastLED.clear(); FastLED.show();
   SerialBT.begin(NOME_BT, true);
   t_partida = millis();
+  liga_watchdog();
 }
 
 void loop() {
   static uint32_t ult_quadro = 0, ult_loop = 0, ult_tentativa = 0;
-  static bool eco_ant = false, launch_ant = false, dados_ant = false, primeiro = true;
+  static bool eco_ant = false, launch_ant = false, dados_ant = false, primeiro = true, bt_iniciado = false;
+  alimenta_watchdog();
   comunicacao();
   uint32_t agora = millis();  // depois da comunicação, para nunca ficar antes do último pacote
 
@@ -795,6 +878,7 @@ void loop() {
     ult_quadro = agora;
     monta_cena(agora);
     compara_e_desenha();
+    telemetria(agora, millis() - agora);
 #ifdef SIMULADOR_LOG
     static uint32_t q = 0, t0 = 0; q++;
     if (agora - t0 >= 2000) { fprintf(stderr, "%6lu %.1f quadros/s\n", (unsigned long)agora, q * 1000.0f / (agora - t0)); q = 0; t0 = agora; }
@@ -802,10 +886,14 @@ void loop() {
   }
   atualiza_leds(agora);
 
-  // Bluetooth: conecta depois da animação de partida, e reconecta se cair
-  // (só depois que a tela já mostrou "Conectando à ECU", porque a conexão trava o loop)
-  if (ult_quadro - t_partida > 2950 && !SerialBT.connected() && agora - ult_tentativa > RECONECTAR_A_CADA_MS) {
-    ult_tentativa = agora;
-    SerialBT.connect(MAC_SPEEDUINO);  // bloqueia enquanto tenta; a tela mostra "Conectando à ECU"
+  // Bluetooth: conecta depois da animação de partida (a tela já mostra "Conectando à ECU") e reconecta se cair
+  if (ult_quadro - t_partida > 2950) {
+#ifdef SIMULADOR_PC
+    (void)bt_iniciado;
+    if (!SerialBT.connected() && agora - ult_tentativa > RECONECTAR_A_CADA_MS) { ult_tentativa = agora; SerialBT.connect(MAC_SPEEDUINO); }
+#else
+    (void)ult_tentativa;
+    if (!bt_iniciado) { bt_iniciado = true; inicia_bluetooth(); }
+#endif
   }
 }
