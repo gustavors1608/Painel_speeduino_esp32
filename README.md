@@ -5,7 +5,10 @@ Um **ESP32** lê os dados da Speeduino por **Bluetooth** e mostra tudo numa tela
 **ILI9488 de 480x320** (SPI), com avisos por prioridade no estilo das injeções programáveis.
 
 Inclui um **simulador para Windows** que roda o mesmo firmware no PC, com uma Speeduino
-simulada, para testar o visual e os avisos sem gravar no ESP32.
+simulada, para testar o visual e os avisos sem gravar no ESP32, inclusive na velocidade estimada do ESP32.
+
+> Estado: o firmware compila para o ESP32 e foi testado no simulador e no emulador do ESP32 (QEMU), mas ainda
+> não rodou na placa de verdade.
 
 ![Painel em funcionamento](docs/normal.png)
 
@@ -76,7 +79,7 @@ pressão de óleo e de combustível (PS-10), sonda lambda banda larga, chave de 
    (principalmente temperatura do óleo e pressões).
 4. **Upload**. O `platformio.ini` já usa a partição `huge_app.csv`, porque o Bluetooth clássico ocupa bastante espaço.
 
-Build conferido com o core Arduino-ESP32 2.0.17: usa uns 1,29 MB de flash (de 3 MB) e 43 KB de RAM fixa,
+Build conferido com o core Arduino-ESP32 2.0.17: usa uns 1,29 MB de flash (de 3 MB) e 45 KB de RAM fixa,
 mais 30 KB do buffer de desenho. As versões da plataforma e da FastLED ficam travadas no `platformio.ini`.
 
 ### Robustez
@@ -85,7 +88,8 @@ mais 30 KB do buffer de desenho. As versões da plataforma e da FastLED ficam tr
 - **Bluetooth**: a conexão com a Speeduino roda numa tarefa separada, então a tela não congela enquanto tenta
   conectar (a tentativa pode levar até 10 s) e reconecta sozinha se cair.
 - **Pacotes**: depois de cada resposta, espera a linha ficar em silêncio antes do próximo pedido, para nunca
-  ler um pacote deslocado (o comando `'A'` não tem checksum).
+  ler um pacote deslocado (o comando `'A'` não tem checksum). O Bluetooth também é atendido entre as faixas
+  do desenho, para os dados não atrasarem enquanto a tela é redesenhada.
 - **Memória**: nada de `String` nem alocação durante o uso; só o buffer de desenho é alocado, uma vez, na partida.
 - **Monitor serial** (115200): na partida mostra o motivo do último reset (queda de tensão, watchdog, erro) e,
   a cada 10 s, quadros por segundo, quadro mais lento, memória livre e quanto sobra da pilha do loop.
@@ -110,9 +114,10 @@ está na tela e redesenha só os retângulos que mudaram. Cada retângulo é mon
 ```
 platformio.ini
 src/            firmware (main.cpp, config.h, fontes.h, icones.h)
-lib/            TFT_eSPI já configurada para a ILI9488 (Setup21)
+lib/            TFT_eSPI já configurada para a ILI9488 (Setup21), com 2 ajustes de velocidade
 ferramentas/    gerador de fontes e ícones
 simulador/      simulador de PC (veja simulador/LEIA-ME.md)
+  medir_esp32/  medição do tempo de desenho no emulador do ESP32 (QEMU)
 docs/           imagens
 legado/         firmware anterior, para referência
 ```
@@ -121,7 +126,9 @@ legado/         firmware anterior, para referência
 
 No Windows, dê dois cliques em `simulador/compilar_e_rodar.bat`. Na primeira vez ele pede o
 [w64devkit](https://github.com/skeeto/w64devkit/releases) (é só extrair dentro da pasta `simulador`).
-As teclas 1 a 9 ligam falhas, X troca o mapa e 0 limpa tudo. Detalhes em [`simulador/LEIA-ME.md`](simulador/LEIA-ME.md).
+As teclas 1 a 9 ligam falhas, X troca o mapa e 0 limpa tudo. A tecla V liga ou desliga a velocidade do ESP32:
+ao abrir, o simulador mede o próprio PC e atrasa o processamento para ficar parecido com o ESP32 (é uma
+estimativa; o monitor serial do ESP32 mostra o número real). Detalhes em [`simulador/LEIA-ME.md`](simulador/LEIA-ME.md).
 
 ## Licença
 
