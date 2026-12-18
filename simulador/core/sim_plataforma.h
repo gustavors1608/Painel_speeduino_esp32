@@ -12,6 +12,8 @@ struct OpcoesSim {
   std::vector<unsigned long> instantes_captura;  // modo teste: ms em que gravar
   unsigned long duracao_ms = 0;   // modo teste: tempo total
   int spi_mhz = 40;               // velocidade do SPI emulada (0 = sem limite)
+  bool cpu_esp32 = true;          // estica o tempo de processamento para o do ESP32 (tecla V)
+  double ajuste_cpu = 1.0;        // multiplica o fator calibrado (para acertar com o ESP32 de verdade)
 };
 
 // canvas: imagem ARGB (0x00RRGGBB) já montada pelo núcleo

@@ -17,6 +17,10 @@
 #include "config.h"
 #include "fontes.h"
 #include "icones.h"
+#ifndef SIMULADOR_PC
+#include <esp_task_wdt.h>
+#include <esp_system.h>
+#endif
 
 TFT_eSPI tft = TFT_eSPI();
 TFT_eSprite spr = TFT_eSprite(&tft);
@@ -51,10 +55,18 @@ static bool pisca(uint32_t agora, float hz) { return ((uint32_t)(agora * hz * 2 
 // =====================================================================
 static int CX0, CY0, CX1, CY1;  // área sendo desenhada agora (fim exclusivo)
 static bool visivel(int x, int y, int w, int h) { return x < CX1 && x + w > CX0 && y < CY1 && y + h > CY0; }
+// Acesso direto ao buffer do sprite (bem mais rápido que drawPixel/readPixel, que conferem
+// viewport e coordenadas a cada pixel). O pixel (CX0, CY0) da tela é o primeiro do buffer;
+// a TFT_eSprite guarda as cores de 16 bits com os bytes trocados.
+static const int LARG_BUF = 480;
+static uint16_t* BUF = nullptr;
+static inline uint16_t* end_px(int x, int y) { return BUF + (y - CY0) * LARG_BUF + (x - CX0); }
+static inline uint16_t troca(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
 static inline void ponto(int x, int y, uint8_t a, uint16_t cor) {
   if (x < CX0 || x >= CX1 || y < CY0 || y >= CY1 || !a) return;
-  if (a >= 250) { spr.drawPixel(x, y, cor); return; }
-  spr.drawPixel(x, y, spr.alphaBlend(a, cor, spr.readPixel(x, y)));
+  uint16_t* p = end_px(x, y);
+  if (a >= 250) { *p = troca(cor); return; }
+  *p = troca(spr.alphaBlend(a, cor, troca(*p)));
 }
 
 
@@ -80,17 +92,39 @@ static void linha(float ax, float ay, float bx, float by, float larg, uint32_t c
 // Fundo: degradê radial com pontilhado para não formar faixas
 static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 static bool fundo_preto = false;
-static void desenha_fundo() {
+// Disco que vai ser pintado por cima, opaco (o fundo de cada relógio): o fundo da tela não precisa
+// ser calculado ali dentro.
+struct Disco { int16_t cx, cy, r; };
+static inline uint16_t pixel_fundo(int x, float fy, const uint8_t* bay, const float* FX2) {
+  float t = sqrtf(FX2[x] + fy); if (t > 1) t = 1;
+  float d = (bay[x & 3] - 7.5f) / 16.0f;
+  int r = (int)(20 - 18 * t + d * 8), g = (int)(27 - 24 * t + d * 4), b = (int)(36 - 32 * t + d * 8);
+  r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
+  return troca(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+static void desenha_fundo(const Disco* discos = nullptr, int n_discos = 0) {
+  static float FX2[480]; static bool fx_pronto = false;
+  if (!fx_pronto) { for (int x = 0; x < 480; x++) { float fx = (x - 240) / 336.0f; FX2[x] = fx * fx; } fx_pronto = true; }
   for (int y = CY0; y < CY1; y++) {
+    uint16_t* linha_buf = end_px(CX0, y);
+    if (fundo_preto) { memset(linha_buf, 0, (CX1 - CX0) * 2); continue; }
     float fy = (y - 144) / 224.0f; fy *= fy;
-    for (int x = CX0; x < CX1; x++) {
-      if (fundo_preto) { spr.drawPixel(x, y, 0); continue; }
-      float fx = (x - 240) / 336.0f;
-      float t = sqrtf(fx * fx + fy); if (t > 1) t = 1;
-      float d = (BAYER[y & 3][x & 3] - 7.5f) / 16.0f;
-      int r = (int)(20 - 18 * t + d * 8), g = (int)(27 - 24 * t + d * 4), b = (int)(36 - 32 * t + d * 8);
-      r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
-      spr.drawPixel(x, y, ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    const uint8_t* bay = BAYER[y & 3];
+    // trechos [ini, fim] desta linha cobertos pelos discos, em ordem de x
+    int ini[3], fim[3], n = 0;
+    for (int k = 0; k < n_discos && n < 3; k++) {
+      int dy = y - discos[k].cy, r = discos[k].r;
+      if (dy < -r || dy > r) continue;
+      int m = (int)sqrtf((float)(r * r - dy * dy));
+      int a = discos[k].cx - m, b = discos[k].cx + m, j = n++;
+      while (j > 0 && ini[j - 1] > a) { ini[j] = ini[j - 1]; fim[j] = fim[j - 1]; j--; }
+      ini[j] = a; fim[j] = b;
+    }
+    int x = CX0;
+    for (int k = 0; k <= n; k++) {
+      int ate = k < n ? std::min(ini[k], CX1) : CX1;  // desenha até antes do próximo trecho coberto
+      for (; x < ate; x++) linha_buf[x - CX0] = pixel_fundo(x, fy, bay, FX2);
+      if (k < n && fim[k] + 1 > x) x = fim[k] + 1;
     }
   }
 }
@@ -151,7 +185,7 @@ static void desenha_mapa(int x, int y, uint32_t cor, const char* letra) {  // qu
   if (!visivel(x, y, 24, 24)) return;
   spr.drawRoundRect(x + 1, y + 2, 22, 20, 3, c16(cor));
   spr.drawRoundRect(x + 2, y + 3, 20, 18, 2, c16(cor));
-  texto(x + 12, y + 17, letra, B13, cor, CENTRO);
+  texto(x + 12, y + 17, letra, F_B13, cor, CENTRO);
 }
 static void desenha_icone(int ic, int x, int y, uint32_t cor, uint8_t opac = 255, int n = 24) {
   if (ic == IC_MAPA_E) { desenha_mapa(x, y, cor, "E"); return; }
@@ -188,8 +222,8 @@ static bool tela_valida = false;
 enum { EST_OK, EST_ATENCAO, EST_CRITICO, EST_APAGADO };
 enum { MODO_ESQUELETO, MODO_NORMAL };
 struct DialG { int cx, cy, R; const Fonte* f; int px; uint32_t cor; const char* rotulo; const char* unidade; };
-static const DialG DG[3] = {{82, 150, 62, &N34, 34, K_CYA, "LAMBDA", "λ"}, {240, 148, 86, &N52, 52, K_CYA, "TURBO", "BAR"},
-                            {398, 150, 62, &N34, 34, K_GRN, "P. ÓLEO", "BAR"}};
+static const DialG DG[3] = {{82, 150, 62, &F_N34, 34, K_CYA, "LAMBDA", "λ"}, {240, 148, 86, &F_N52, 52, K_CYA, "TURBO", "BAR"},
+                            {398, 150, 62, &F_N34, 34, K_GRN, "P. ÓLEO", "BAR"}};
 static const char* const ROTULO_CARD[5] = {"CABEÇOTE", "T. ÓLEO", "P. COMB.", "AR", "BATERIA"};
 static const int ARCO_INI = 55, ARCO_FIM = 305;  // graus da TFT_eSPI (0 = embaixo, sentido horário)
 
@@ -242,8 +276,8 @@ static void desenha_dial(int i, const DialC& d) {
   uint32_t cv = d.est == EST_ATENCAO ? K_AMB : d.est == EST_CRITICO ? K_RED : d.est == EST_APAGADO ? K_NUM_OFF : K_W;
   int base = cy + (int)(g.px * 0.32f);
   texto(cx, base, d.txt, *g.f, cv, CENTRO);
-  texto(cx, base + 18, g.rotulo, B11, K_LBL, CENTRO);
-  texto(cx, cy - (int)(g.px * 0.45f), g.unidade, B11, K_LBL, CENTRO);
+  texto(cx, base + 18, g.rotulo, F_B11, K_LBL, CENTRO);
+  texto(cx, cy - (int)(g.px * 0.45f), g.unidade, F_B11, K_LBL, CENTRO);
 }
 
 // ---------------- cartões ----------------
@@ -264,9 +298,9 @@ static void desenha_card(int i, const CardC& c) {
   spr.drawRoundRect(x, y, w, h, 3, c16(borda));
   if (c.est == EST_ATENCAO) spr.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 2, c16(borda));
   if (c.modo == MODO_ESQUELETO) return;
-  texto(x + w / 2, y + 15, ROTULO_CARD[i], B10, c.est == EST_CRITICO ? K_W : K_LBL, CENTRO);
+  texto(x + w / 2, y + 15, ROTULO_CARD[i], F_B10, c.est == EST_CRITICO ? K_W : K_LBL, CENTRO);
   uint32_t cv = c.est == EST_ATENCAO ? K_AMB : c.est == EST_APAGADO ? K_NUM_OFF : K_W;
-  texto(x + w / 2, y + 44, c.txt, N24, cv, CENTRO);
+  texto(x + w / 2, y + 44, c.txt, F_N24, cv, CENTRO);
 }
 
 // ---------------- topo ----------------
@@ -278,14 +312,14 @@ static void desenha_topo(const Cena& c) {
   if (c.chip) {
     uint32_t cor = c.chip == 2 ? K_ECO : c.chip == 1 ? K_SPT : K_CARD_BORDA;
     spr.fillSmoothRoundRect(436, 6, 40, 22, 3, c16(cor), 0x00FFFFFF);
-    if (c.chip < 3) texto(456, 22, c.chip == 2 ? "ECO" : "SPT", B11, K_W, CENTRO);
+    if (c.chip < 3) texto(456, 22, c.chip == 2 ? "ECO" : "SPT", F_B11, K_W, CENTRO);
   }
 }
 
 // ---------------- faixa (aviso no meio da tela) ----------------
 static int largura_faixa(const FaixaC& f) {
-  int w = (f.icone != IC_NENHUM ? 54 : 30) + largura_texto(f.txt, B13);
-  if (f.sub[0]) w += largura_texto(f.sub, N15) + 18;
+  int w = (f.icone != IC_NENHUM ? 54 : 30) + largura_texto(f.txt, F_B13);
+  if (f.sub[0]) w += largura_texto(f.sub, F_N15) + 18;
   return w < 220 ? 220 : w;
 }
 static void ret_faixa(const FaixaC& f, int& x, int& y, int& w, int& h) {
@@ -299,8 +333,8 @@ static void desenha_faixa(const FaixaC& f) {
   spr.fillSmoothRoundRect(x, y, lw, 34, 4, c16(f.cor), 0x00FFFFFF);
   int tx = x + 16;
   if (f.icone != IC_NENHUM) { desenha_icone(f.icone, x + 10, y + 5, f.cor_txt); tx = x + 40; }
-  texto(tx, y + 22, f.txt, B13, f.cor_txt);
-  if (f.sub[0]) texto(x + lw - 14, y + 23, f.sub, N15, f.cor_txt, DIR);
+  texto(tx, y + 22, f.txt, F_B13, f.cor_txt);
+  if (f.sub[0]) texto(x + lw - 14, y + 23, f.sub, F_N15, f.cor_txt, DIR);
   if (f.barra >= 0) {
     spr.fillRect(x + 3, y + 29, lw - 6, 3, c16(mistura(f.cor, K_PRETO, 0.35f)));
     spr.fillRect(x + 3, y + 29, f.barra, 3, c16(mistura(f.cor, f.cor_txt, 0.85f)));
@@ -309,18 +343,20 @@ static void desenha_faixa(const FaixaC& f) {
   if (f.mais) {
     spr.fillSmoothRoundRect(x + lw + 6, y + 4, 26, 26, 3, c16(f.cor), 0x00FFFFFF);
     char b[6]; snprintf(b, sizeof b, "+%d", f.mais);
-    texto(x + lw + 19, y + 22, b, B13, f.cor_txt, CENTRO);
+    texto(x + lw + 19, y + 22, b, F_B13, f.cor_txt, CENTRO);
   }
 }
 
 // ---------------- alerta crítico (tela inteira) ----------------
 static void escurece() {  // 72% de preto por cima de tudo que já foi desenhado
-  for (int y = CY0; y < CY1; y++)
-    for (int x = CX0; x < CX1; x++) {
-      uint16_t p = spr.readPixel(x, y);
+  for (int y = CY0; y < CY1; y++) {
+    uint16_t* q = end_px(CX0, y);
+    for (int x = CX0; x < CX1; x++, q++) {
+      uint16_t p = troca(*q);
       uint16_t r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
-      spr.drawPixel(x, y, ((r * 72 / 256) << 11) | ((g * 72 / 256) << 5) | (b * 72 / 256));
+      *q = troca(((r * 72 / 256) << 11) | ((g * 72 / 256) << 5) | (b * 72 / 256));
     }
+  }
 }
 static void desenha_crit(const CritC& c) {
   if (!c.ativo) return;
@@ -330,41 +366,61 @@ static void desenha_crit(const CritC& c) {
   if (!visivel(38, 50, 404, 204)) return;
   spr.fillRect(38, 50, 404, 204, vm);
   spr.fillRect(41, 86, 398, 165, c16(K_CAIXA));
-  texto(240, 75, "ALERTA CRÍTICO", B15, K_W, CENTRO);
+  texto(240, 75, "ALERTA CRÍTICO", F_B15, K_W, CENTRO);
   if (c.mais) {
     spr.fillRoundRect(396, 58, 36, 22, 3, c16(mistura(K_RED, K_PRETO, 0.35f)));
-    char b[6]; snprintf(b, sizeof b, "+%d", c.mais); texto(414, 74, b, B13, K_W, CENTRO);
+    char b[6]; snprintf(b, sizeof b, "+%d", c.mais); texto(414, 74, b, F_B13, K_W, CENTRO);
   }
   desenha_icone(c.icone, 62, 112, K_RED, 255, 77);
-  texto(160, 122, c.tit, strlen(c.tit) > 18 ? B19 : B24, K_W);
-  texto(160, 192, c.val, N70, K_RED);
-  if (c.un[0]) texto(160 + largura_texto(c.val, N70) + 10, 192, c.un, B19, K_LBL);
-  texto(160, 230, c.dica, B13, K_LBL);
+  texto(160, 122, c.tit, strlen(c.tit) > 18 ? F_B19 : F_B24, K_W);
+  texto(160, 192, c.val, F_N70, K_RED);
+  if (c.un[0]) texto(160 + largura_texto(c.val, F_N70) + 10, 192, c.un, F_B19, K_LBL);
+  texto(160, 230, c.dica, F_B13, K_LBL);
 }
 
 // ---------------- desenha a cena numa área ----------------
+static int linhas_buf = 0;  // altura do buffer de desenho que conseguiu ser criado
+static void comunicacao();
+// Desenha no buffer a faixa (x0, y)-(x0+w, y+hs) da tela; hs <= linhas_buf
+static void desenha_banda(const Cena& c, int x0, int y, int w, int hs) {
+  CX0 = x0; CY0 = y; CX1 = x0 + w; CY1 = y + hs;
+  spr.setViewport(-x0, -y, x0 + w, y + hs, true);
+  BUF = (uint16_t*)spr.getPointer();
+  fundo_preto = c.preto;
+  Disco discos[3]; int nd = 0;
+  for (int i = 0; i < 3; i++) {
+    const DialC& d = c.dial[i];
+    if (d.opac == 0) continue;
+    float e = d.escala / 100.0f;
+    int R = (int)(DG[i].R * e + 0.5f);
+    discos[nd++] = {d.x, d.y, (int16_t)(R + (int)(8 * e) - 2)};  // 2 px para dentro da borda suavizada
+  }
+  desenha_fundo(discos, nd);
+  if (!c.preto) {
+    desenha_topo(c);
+    desenha_dial(0, c.dial[0]); desenha_dial(2, c.dial[2]); desenha_dial(1, c.dial[1]);
+    for (int i = 0; i < 5; i++) desenha_card(i, c.card[i]);
+    desenha_faixa(c.faixa);
+    desenha_crit(c.crit);
+  }
+  spr.resetViewport();
+}
 static void desenha_area(const Cena& c, int x0, int y0, int w, int h) {
-  for (int y = y0; y < y0 + h; y += LINHAS_BUFFER) {
-    int hs = std::min(LINHAS_BUFFER, y0 + h - y);
-    CX0 = x0; CY0 = y; CX1 = x0 + w; CY1 = y + hs;
-    spr.setViewport(-x0, -y, x0 + w, y + hs, true);
-    fundo_preto = c.preto;
-    desenha_fundo();
-    if (!c.preto) {
-      desenha_topo(c);
-      desenha_dial(0, c.dial[0]); desenha_dial(2, c.dial[2]); desenha_dial(1, c.dial[1]);
-      for (int i = 0; i < 5; i++) desenha_card(i, c.card[i]);
-      desenha_faixa(c.faixa);
-      desenha_crit(c.crit);
-    }
-    spr.resetViewport();
+  if (linhas_buf <= 0) return;  // sem buffer de desenho (faltou memória)
+  for (int y = y0; y < y0 + h; y += linhas_buf) {
+    int hs = std::min(linhas_buf, y0 + h - y);
+    desenha_banda(c, x0, y, w, hs);
     spr.pushSprite(x0, y, 0, 0, w, hs);
+    // Desenhar um quadro leva dezenas de ms no ESP32: atende o Bluetooth entre as faixas,
+    // senão cada troca de pedido e resposta esperaria um quadro inteiro.
+    comunicacao();
   }
 }
 
 // Lista de áreas sujas do quadro
 struct Ret { int16_t x, y, w, h; };
-static Ret sujas[32]; static int n_sujas = 0;
+static const int MAX_SUJAS = 48;
+static Ret sujas[MAX_SUJAS]; static int n_sujas = 0;
 static void marca(int x, int y, int w, int h) {
   if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; }
   if (x + w > 480) w = 480 - x; if (y + h > 320) h = 320 - y;
@@ -374,8 +430,51 @@ static void marca(int x, int y, int w, int h) {
     if (x >= r.x && y >= r.y && x + w <= r.x + r.w && y + h <= r.y + r.h) return;
     if (r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h) { r = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h}; return; }
   }
-  if (n_sujas == 32) { n_sujas = 0; marca(0, 0, 480, 320); return; }
+  if (n_sujas == MAX_SUJAS) { n_sujas = 0; marca(0, 0, 480, 320); return; }
   sujas[n_sujas++] = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+}
+
+// Retângulo que contém o anel entre os raios ri e re, do ângulo a0 ao a1 (graus da TFT_eSPI:
+// 0 = embaixo, sentido horário), com folga para a borda suavizada e as pontas redondas.
+static void marca_arco(int cx, int cy, int ri, int re, int a0, int a1) {
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+  auto inclui = [&](float ang, int r) {
+    float a = ang * DEG_TO_RAD, px = cx - r * sinf(a), py = cy + r * cosf(a);
+    x0 = std::min(x0, px); x1 = std::max(x1, px); y0 = std::min(y0, py); y1 = std::max(y1, py);
+  };
+  for (int r : {ri, re}) { inclui(a0, r); inclui(a1, r); }
+  for (int q = 0; q <= 360; q += 90) if (q > a0 && q < a1) inclui(q, re);  // passou por um ponto cardeal
+  const int F = 5;
+  marca((int)floorf(x0) - F, (int)floorf(y0) - F, (int)ceilf(x1 - x0) + 2 * F + 1, (int)ceilf(y1 - y0) + 2 * F + 1);
+}
+// Relógio que só mudou o ponteiro, o número ou o pico: marca só essas partes (bem menos pixels
+// para calcular e mandar pelo SPI do que o relógio inteiro).
+static bool marca_dial_parcial(int i, const DialC& a, const DialC& b) {
+  if (a.x != b.x || a.y != b.y || a.escala != 100 || b.escala != 100 || a.opac != b.opac || a.modo != b.modo || a.est != b.est) return false;
+  const DialG& g = DG[i];
+  if (a.ang != b.ang) {
+    int lo = std::min(a.ang, b.ang), hi = std::max(a.ang, b.ang);
+    if (lo <= ARCO_INI + 1) lo = ARCO_INI;  // o arco aparece ou some inteiro, com a ponta do começo
+    marca_arco(b.x, b.y, g.R - 10, g.R + 10, lo, hi);
+  }
+  if (a.pico != b.pico) {
+    if (a.pico > ARCO_INI) marca_arco(b.x, b.y, g.R - 11, g.R + 7, a.pico, a.pico);
+    if (b.pico > ARCO_INI) marca_arco(b.x, b.y, g.R - 11, g.R + 7, b.pico, b.pico);
+  }
+  if (strcmp(a.txt, b.txt)) {
+    int base = b.y + (int)(g.px * 0.32f);
+    for (const char* t : {a.txt, b.txt}) {  // área com tinta de cada texto (a fonte é inclinada)
+      int x = b.x - largura_texto(t, *g.f) / 2, x0 = 9999, x1 = -9999, y0 = 9999, y1 = -9999;
+      const char* s = t;
+      while (*s) {
+        const Glifo* gl = glifo(*g.f, le_utf8(s)); if (!gl) continue;
+        if (gl->w) { x0 = std::min(x0, x + gl->xo); x1 = std::max(x1, x + gl->xo + gl->w); y0 = std::min(y0, base + gl->yo); y1 = std::max(y1, base + gl->yo + gl->h); }
+        x += gl->avanco;
+      }
+      if (x1 > x0) marca(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+    }
+  }
+  return true;
 }
 
 static void compara_e_desenha() {
@@ -400,7 +499,7 @@ static void compara_e_desenha() {
       if ((a.ic_opac[11] > 0) != (b.ic_opac[11] > 0)) marca(326, 6, 1, 23);
     }
     for (int i = 0; i < 3; i++)
-      if (memcmp(&a.dial[i], &b.dial[i], sizeof(DialC))) {
+      if (memcmp(&a.dial[i], &b.dial[i], sizeof(DialC)) && !marca_dial_parcial(i, a.dial[i], b.dial[i])) {
         int x, y, w, h; ret_dial(a.dial[i], i, x, y, w, h); marca(x, y, w, h);
         ret_dial(b.dial[i], i, x, y, w, h); marca(x, y, w, h);
       }
@@ -435,6 +534,7 @@ static bool teve_dados = false;
 static uint8_t pk[PK_TAM];
 
 static void processa_pacote(int n) {
+  if (n < PK_TAM) memset(pk + n, 0, PK_TAM - n);  // nada de sobra do pacote anterior misturada
   auto u16 = [&](int i) { return (uint16_t)(pk[i] | (pk[i + 1] << 8)); };
   float baro = pk[PK_BARO] ? pk[PK_BARO] : 100;
   bruto.rpm = u16(PK_RPM);
@@ -462,29 +562,45 @@ static void processa_pacote(int n) {
   teve_dados = true;
 }
 
+// Pedido e resposta do comando 'A'. Não tem checksum, então o cuidado é nunca começar a ler
+// no meio de um pacote: depois de cada resposta (ou de um pedido sem resposta) a linha precisa
+// ficar em silêncio por SILENCIO_MS antes do próximo 'A'. Sem isso, o resto de um pacote maior
+// que PK_TAM, ou uma resposta atrasada, pode ter um byte 0x41 ('A') lido como início de pacote,
+// e todos os valores sairiam deslocados.
 static void comunicacao() {
-  static bool pediu = false, recebendo = false;
-  static uint32_t t_pedido = 0, t_resposta = 0;
-  if (!SerialBT.connected()) { pediu = recebendo = false; return; }
+  enum { LIVRE, PEDIU, RECEBENDO, DRENANDO };
+  static uint8_t estado = LIVRE;
+  static uint32_t t_pedido = 0, t_resposta = 0, t_ult_byte = 0;
+  if (!SerialBT.connected()) { estado = LIVRE; return; }
   uint32_t agora = millis();
-  if (recebendo) {
-    if (SerialBT.available() >= PK_TAM || agora - t_resposta > ESPERA_PACOTE_MS) {
-      int n = 0;
-      while (SerialBT.available() && n < PK_TAM) pk[n++] = SerialBT.read();
+  switch (estado) {
+    case RECEBENDO:
+      if (SerialBT.available() >= PK_TAM || agora - t_resposta > ESPERA_PACOTE_MS) {
+        int n = 0;
+        while (SerialBT.available() && n < PK_TAM) pk[n++] = SerialBT.read();
+        if (n >= 32) processa_pacote(n);
+        estado = DRENANDO; t_ult_byte = agora;
+      }
+      return;
+    case PEDIU:
+      while (SerialBT.available()) {
+        t_ult_byte = agora;
+        if (SerialBT.read() == 'A') { estado = RECEBENDO; t_resposta = agora; break; }
+      }
+      if (estado == RECEBENDO) {  // se o pacote já chegou inteiro, lê agora mesmo
+        if (SerialBT.available() >= PK_TAM) comunicacao();
+        return;
+      }
+      if (agora - t_pedido > TIMEOUT_PEDIDO_MS) { estado = DRENANDO; t_ult_byte = agora; }
+      return;
+    case DRENANDO:  // joga fora o que sobrar até a linha ficar quieta
+      while (SerialBT.available()) { SerialBT.read(); t_ult_byte = agora; }
+      if (agora - t_ult_byte >= SILENCIO_MS) estado = LIVRE;
+      return;
+    default:
       while (SerialBT.available()) SerialBT.read();
-      if (n >= 32) processa_pacote(n);
-      recebendo = pediu = false;
-    }
-    return;
+      SerialBT.write('A'); estado = PEDIU; t_pedido = agora;
   }
-  if (pediu) {
-    while (SerialBT.available()) {
-      if (SerialBT.read() == 'A') { recebendo = true; t_resposta = agora; return; }
-    }
-    if (agora - t_pedido > TIMEOUT_PEDIDO_MS) pediu = false;
-    return;
-  }
-  SerialBT.write('A'); pediu = true; t_pedido = agora;
 }
 
 // =====================================================================
@@ -568,7 +684,7 @@ static void mostra_acionamento(const char* txt, uint32_t cor, uint8_t icone, uin
 static uint32_t t_partida = 0;
 static float pico_turbo = 0; static uint32_t t_pico = 0;
 static uint32_t ult_txt = 0; static Dados mostrado = {};
-static uint32_t faixa_id_ant = 0, faixa_inicio = 0, flat_ate = 0, corte_ate = 0;
+static uint32_t faixa_id_ant = 0, faixa_inicio = 0, t_flat = 0, t_corte = 0;
 static FaixaC faixa_saindo = {}; static uint32_t faixa_saida = 0;
 
 static int16_t angulo(float frac) { return (int16_t)lroundf(ARCO_INI + (ARCO_FIM - ARCO_INI) * limita(frac)); }
@@ -633,11 +749,11 @@ static void monta_cena(uint32_t agora) {
     if (!sem_dados) {
       c.ic_cor[IC_SYNC] = AV[1].nivel ? (pisca(agora, 2) ? K_RED : K_OFF) : sincronizado ? K_GRN : K_OFF;
       c.ic_cor[IC_MOTOR] = algum_crit ? (pisca(agora, 2) ? K_RED : K_OFF) : erro_ecu ? K_AMB : K_OFF;
-      if (flat) flat_ate = agora + 600;
-      if (corte_giro) corte_ate = agora + 600;
+      if (flat) t_flat = agora;          // o ícone fica aceso mais 600 ms depois do último sinal
+      if (corte_giro) t_corte = agora;
       c.ic_cor[IC_LAUNCH] = launch ? K_BLU : K_OFF;
-      c.ic_cor[IC_FLAT] = agora < flat_ate ? K_BLU : K_OFF;
-      c.ic_cor[IC_LIMIT] = agora < corte_ate ? K_BLU : K_OFF;
+      c.ic_cor[IC_FLAT] = t_flat && agora - t_flat < 600 ? K_BLU : K_OFF;
+      c.ic_cor[IC_LIMIT] = t_corte && agora - t_corte < 600 ? K_BLU : K_OFF;
       if (launch && acion.ativo && acion.icone == IC_LAUNCH && agora - acion.inicio < 1500 && !pisca(agora, 3)) c.ic_cor[IC_LAUNCH] = K_OFF;
     }
   }
@@ -727,14 +843,16 @@ static void monta_cena(uint32_t agora) {
 // =====================================================================
 // LEDs do shift light
 // =====================================================================
-static void atualiza_leds(uint32_t agora) {
-  static uint32_t ult = 0; if (agora - ult < 30) return; ult = agora;
-  bool crit = false; for (int i = 0; i < N_AV; i++) if (AV[i].nivel == 2) crit = true;
+// forcar = acabou de mandar um quadro para a tela: atualiza na hora, para piscar junto com ela
+static void atualiza_leds(uint32_t agora, bool forcar = false) {
+  static uint32_t ult = 0; if (!forcar && agora - ult < 30) return; ult = agora;
   FastLED.clear();
   bool ao_vivo = teve_dados && agora - ultimo_pacote < TEMPO_SEM_DADOS_MS;
-  if (ao_vivo && crit) {
-    FastLED.setBrightness(100);
-    if (pisca(agora, 2)) fill_solid(leds, NUM_LEDS, CRGB(255, 0, 0));
+  if (tela_valida && tela.crit.ativo) {
+    // Alerta crítico: pisca em vermelho junto com a moldura que está na tela agora,
+    // com brilho reduzido para não ofuscar
+    FastLED.setBrightness(BRILHO_LED_CRITICO);
+    if (tela.crit.moldura) fill_solid(leds, NUM_LEDS, CRGB(255, 0, 0));
   } else if (ao_vivo) {
     float r = filtrado.rpm;
     if (r >= RPM_SHIFT) { FastLED.setBrightness(100); if (pisca(agora, 6)) fill_solid(leds, NUM_LEDS, CRGB(255, 0, 0)); }
@@ -747,22 +865,86 @@ static void atualiza_leds(uint32_t agora) {
 }
 
 // =====================================================================
+// Segurança: watchdog, Bluetooth fora do loop e telemetria pela USB
+// =====================================================================
+#ifndef SIMULADOR_PC
+// O loop (tela, avisos, LEDs) é vigiado: se ficar WDT_SEGUNDOS sem passar pelo fim, o ESP32 reinicia
+// sozinho, em vez de deixar a tela congelada mostrando valores velhos.
+static void liga_watchdog() {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  esp_task_wdt_config_t cfg = {};
+  cfg.timeout_ms = WDT_SEGUNDOS * 1000; cfg.idle_core_mask = 1; cfg.trigger_panic = true;
+  if (esp_task_wdt_reconfigure(&cfg) != ESP_OK) esp_task_wdt_init(&cfg);
+#else
+  esp_task_wdt_init(WDT_SEGUNDOS, true);  // true = reinicia (o padrão do Arduino só escreve um aviso)
+#endif
+  esp_task_wdt_add(NULL);
+}
+static inline void alimenta_watchdog() { esp_task_wdt_reset(); }
+
+// SerialBT.connect() trava por até 10 s quando a Speeduino não responde. Por isso ela roda numa
+// tarefa separada, no núcleo 0 (o mesmo da pilha Bluetooth), e a tela continua animando.
+static void tarefa_bluetooth(void*) {
+  for (;;) {
+    if (!SerialBT.connected()) SerialBT.connect(MAC_SPEEDUINO);
+    vTaskDelay(pdMS_TO_TICKS(RECONECTAR_A_CADA_MS));
+  }
+}
+static void inicia_bluetooth() { xTaskCreatePinnedToCore(tarefa_bluetooth, "bt_conecta", 4096, nullptr, 1, nullptr, 0); }
+
+static const char* motivo_reset() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON: return "ligou";
+    case ESP_RST_BROWNOUT: return "QUEDA DE TENSAO (brownout)";
+    case ESP_RST_PANIC: return "ERRO (panic)";
+    case ESP_RST_TASK_WDT: case ESP_RST_INT_WDT: case ESP_RST_WDT: return "WATCHDOG";
+    case ESP_RST_SW: return "reinicio por software";
+    default: return "outro";
+  }
+}
+// A cada 10 s, pela USB (115200): quadros por segundo, quadro mais lento, memória livre e pilha do loop.
+static void telemetria(uint32_t agora, uint32_t dur_quadro) {
+  static uint32_t t0 = 0, quadros = 0, pior = 0;
+  quadros++; if (dur_quadro > pior) pior = dur_quadro;
+  if (agora - t0 < 10000) return;
+  Serial.printf("[painel] %.1f quadros/s, pior %u ms | heap livre %u (min %u, maior bloco %u) | pilha do loop sobrando %u | BT %s\n",
+                quadros * 1000.0f / (agora - t0), (unsigned)pior, (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMinFreeHeap(),
+                (unsigned)ESP.getMaxAllocHeap(), (unsigned)uxTaskGetStackHighWaterMark(NULL), SerialBT.connected() ? "ok" : "desconectado");
+  t0 = agora; quadros = 0; pior = 0;
+}
+#else
+// Simulador: sem watchdog nem tarefas; a conexão "trava" o loop como antes (só 1,5 s).
+static void liga_watchdog() {}
+static inline void alimenta_watchdog() {}
+static void inicia_bluetooth() {}
+static void telemetria(uint32_t, uint32_t) {}
+#endif
+
+// =====================================================================
 void setup() {
   Serial.begin(115200);
+#ifndef SIMULADOR_PC
+  Serial.printf("\n[painel] partida, motivo do último reset: %s\n", motivo_reset());
+#endif
   tft.init();
   tft.setRotation(1);
   tft.fillScreen(TFT_BLACK);
   spr.setColorDepth(16);
-  if (!spr.createSprite(480, LINHAS_BUFFER)) Serial.println("Sem memória para o buffer de desenho");
+  // Buffer de desenho antes do Bluetooth (que ocupa muita RAM). Se faltar memória, tenta um menor.
+  for (int linhas = LINHAS_BUFFER; linhas >= 8 && !linhas_buf; linhas /= 2)
+    if (spr.createSprite(480, linhas)) linhas_buf = linhas;
+  if (linhas_buf != LINHAS_BUFFER) Serial.printf("[painel] buffer de desenho reduzido para %d linhas\n", linhas_buf);
   FastLED.addLeds<WS2811, LED_PIN, GRB>(leds, NUM_LEDS).setCorrection(TypicalLEDStrip);
   FastLED.clear(); FastLED.show();
   SerialBT.begin(NOME_BT, true);
   t_partida = millis();
+  liga_watchdog();
 }
 
 void loop() {
   static uint32_t ult_quadro = 0, ult_loop = 0, ult_tentativa = 0;
-  static bool eco_ant = false, launch_ant = false, dados_ant = false, primeiro = true;
+  static bool eco_ant = false, launch_ant = false, dados_ant = false, primeiro = true, bt_iniciado = false;
+  alimenta_watchdog();
   comunicacao();
   uint32_t agora = millis();  // depois da comunicação, para nunca ficar antes do último pacote
 
@@ -795,6 +977,8 @@ void loop() {
     ult_quadro = agora;
     monta_cena(agora);
     compara_e_desenha();
+    atualiza_leds(millis(), true);
+    telemetria(agora, millis() - agora);
 #ifdef SIMULADOR_LOG
     static uint32_t q = 0, t0 = 0; q++;
     if (agora - t0 >= 2000) { fprintf(stderr, "%6lu %.1f quadros/s\n", (unsigned long)agora, q * 1000.0f / (agora - t0)); q = 0; t0 = agora; }
@@ -802,10 +986,14 @@ void loop() {
   }
   atualiza_leds(agora);
 
-  // Bluetooth: conecta depois da animação de partida, e reconecta se cair
-  // (só depois que a tela já mostrou "Conectando à ECU", porque a conexão trava o loop)
-  if (ult_quadro - t_partida > 2950 && !SerialBT.connected() && agora - ult_tentativa > RECONECTAR_A_CADA_MS) {
-    ult_tentativa = agora;
-    SerialBT.connect(MAC_SPEEDUINO);  // bloqueia enquanto tenta; a tela mostra "Conectando à ECU"
+  // Bluetooth: conecta depois da animação de partida (a tela já mostra "Conectando à ECU") e reconecta se cair
+  if (ult_quadro - t_partida > 2950) {
+#ifdef SIMULADOR_PC
+    (void)bt_iniciado;
+    if (!SerialBT.connected() && agora - ult_tentativa > RECONECTAR_A_CADA_MS) { ult_tentativa = agora; SerialBT.connect(MAC_SPEEDUINO); }
+#else
+    (void)ult_tentativa;
+    if (!bt_iniciado) { bt_iniciado = true; inicia_bluetooth(); }
+#endif
   }
 }

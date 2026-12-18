@@ -6,5 +6,5 @@ set -e
 cd "$(dirname "$0")"
 mkdir -p build
 F="-std=gnu++17 -O2 -w -fno-extended-identifiers -no-pie -Icompat -Icore -I../lib/TFT_eSPI-master"
-[ -f build/tft_espi_linux.o ] || g++ $F -c ../lib/TFT_eSPI-master/TFT_eSPI.cpp -o build/tft_espi_linux.o
-g++ $F ../src/main.cpp core/sim_core.cpp core/speeduino_fake.cpp core/sim_injecao_nenhuma.cpp core/sim_sem_janela.cpp build/tft_espi_linux.o -o build/sim_teste
+[ -f build/tft_espi_linux_v3.o ] || g++ $F -c ../lib/TFT_eSPI-master/TFT_eSPI.cpp -o build/tft_espi_linux_v3.o
+g++ $F ../src/main.cpp core/sim_core.cpp core/speeduino_fake.cpp core/sim_injecao_nenhuma.cpp core/sim_calibra.cpp core/sim_sem_janela.cpp build/tft_espi_linux_v3.o -o build/sim_teste

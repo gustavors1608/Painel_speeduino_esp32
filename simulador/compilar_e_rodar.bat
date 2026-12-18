@@ -29,14 +29,14 @@ rem Endereco de imagem baixo: a TFT_eSPI guarda alguns ponteiros em 32 bits
 set LINK=-static -Wl,--image-base=0x10000000 -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -lgdi32 -lwinmm
 
 rem A biblioteca TFT_eSPI so e compilada na primeira vez (demora uns segundos)
-if not exist build\tft_espi_v2.o (
+if not exist build\tft_espi_v3.o (
   echo Compilando a TFT_eSPI ^(so na primeira vez^)...
-  g++ %FLAGS% -c ..\lib\TFT_eSPI-master\TFT_eSPI.cpp -o build\tft_espi_v2.o
+  g++ %FLAGS% -c ..\lib\TFT_eSPI-master\TFT_eSPI.cpp -o build\tft_espi_v3.o
   if errorlevel 1 goto erro
 )
 
 echo Compilando o firmware e o simulador...
-g++ %FLAGS% ..\src\main.cpp core\sim_core.cpp core\speeduino_fake.cpp core\sim_injecao_nenhuma.cpp core\sim_windows.cpp build\tft_espi_v2.o -o build\simulador.exe %LINK%
+g++ %FLAGS% ..\src\main.cpp core\sim_core.cpp core\speeduino_fake.cpp core\sim_injecao_nenhuma.cpp core\sim_calibra.cpp core\sim_windows.cpp build\tft_espi_v3.o -o build\simulador.exe %LINK%
 if errorlevel 1 goto erro
 
 echo Abrindo o simulador...

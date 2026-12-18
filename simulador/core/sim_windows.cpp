@@ -88,6 +88,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case 'X': teclas.push_back(TECLA_X); break;
         case 'L': teclas.push_back(TECLA_L); break;
         case 'P': case VK_F12: teclas.push_back(100); break;
+        case 'V': teclas.push_back(101); break;                  // velocidade do ESP32 liga/desliga
         case 'I': case VK_F5: reiniciar_esp(h); break;   // desliga e liga a chave: reinicia o ESP32 do zero
         case VK_ESCAPE: DestroyWindow(h); break;
       }
