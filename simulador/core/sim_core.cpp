@@ -28,6 +28,7 @@
 void setup();
 void loop();
 void sim_injetar_variaveis(const EstadoMotor& e);  // sim_injecao.cpp
+double sim_calibra_fator_esp32();                 // sim_calibra.cpp
 
 // ---- Globais do "Arduino" ----
 HardwareSerial Serial;
@@ -51,6 +52,40 @@ static unsigned long ultimo_quadro = 0;
 static bool saindo = false;
 static int dc_pin = HIGH;
 static std::mt19937 rng(1);
+static double seg_esperando = 0;     // tempo gasto esperando (SPI emulado, delay): não é processamento
+static uint64_t bytes_pixel = 0;     // bytes de pixel recebidos pelo controlador
+static double fator_esp32 = 1;       // ESP32 é tantas vezes mais lento que este PC (calibrado na partida)
+static double qps_tela = 0;          // quadros por segundo que chegaram na tela
+static void sim_tick(bool forcar = false);
+
+// Velocidade do ESP32: o tempo que o firmware passou processando desde o último ponto (fora a espera
+// do SPI e os delays) é esticado pelo fator calibrado. É chamado sempre que a TFT_eSPI abre uma
+// transmissão (CS da tela em LOW) e no fim de cada loop(), para o atraso cair no meio do quadro como
+// no ESP32. O tempo com o CS em LOW é envio de pixels: já é emulado pelo SPI a 40 MHz, não estica.
+static std::chrono::steady_clock::time_point t_ponto;
+static double esperando_ponto = 0;
+static void estica_cpu() {
+  // "devido": quanto o ESP32 ainda estaria atrasado em relação ao PC. Pode ficar negativo (crédito),
+  // porque a janela do simulador também gasta tempo; assim esse tempo conta como parte do atraso.
+  static double devido = 0;
+  static bool dentro = false;
+  if (dentro) return;
+  auto agora = std::chrono::steady_clock::now();
+  double proc = std::chrono::duration<double>(agora - t_ponto).count() - (seg_esperando - esperando_ponto);
+  if (opcoes.cpu_esp32 && proc > 0) {
+    dentro = true;
+    devido += proc * (fator_esp32 * opcoes.ajuste_cpu - 1);
+    while (devido > 0) {
+      auto t = std::chrono::steady_clock::now();
+      if (devido > 0.020) { sim_tick(); plat_dormir_ms(1); }  // espera longa: mantém a janela viva
+      else while (std::chrono::steady_clock::now() - t < std::chrono::duration<double>(devido)) {}
+      devido -= std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
+    }
+    if (devido < -0.050) devido = -0.050;
+    dentro = false;
+  }
+  t_ponto = std::chrono::steady_clock::now(); esperando_ponto = seg_esperando;
+}
 
 // ================= Controlador ILI9488 emulado =================
 namespace ili {
@@ -100,7 +135,7 @@ static void dado(uint8_t d) {
       break;
     case 0x2C:  // RAMWR (18 bits por pixel: 3 bytes R, G, B)
     case 0x3C:
-      px[npx++] = d;
+      px[npx++] = d; bytes_pixel++;
       if (npx == 3) { npx = 0; grava_pixel(((uint32_t)px[0] << 16) | ((uint32_t)px[1] << 8) | px[2]); }
       break;
     case 0x36: madctl = d; break;
@@ -134,10 +169,11 @@ unsigned long millis() {
 unsigned long micros() {
   return (unsigned long)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - t0).count();
 }
-static void sim_tick(bool forcar = false);
 void delay(unsigned long ms) {
+  auto t = std::chrono::steady_clock::now();
   unsigned long ini = millis();
   while (millis() - ini < ms) { sim_tick(); plat_dormir_ms(1); }
+  seg_esperando += std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
 }
 void delayMicroseconds(unsigned int us) {
   unsigned long ini = micros();
@@ -148,6 +184,15 @@ void pinMode(uint8_t, uint8_t) {}
 void digitalWrite(uint8_t pin, uint8_t val) {
 #ifdef TFT_DC
   if (pin == TFT_DC) dc_pin = val;
+#endif
+#ifdef TFT_CS
+  static std::chrono::steady_clock::time_point t_cs;
+  static int cs = HIGH;
+  if (pin == TFT_CS && val != cs) {
+    cs = val;
+    if (val == LOW) { estica_cpu(); t_cs = std::chrono::steady_clock::now(); }
+    else seg_esperando += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_cs).count();
+  }
 #endif
 }
 int digitalRead(uint8_t) { return HIGH; }
@@ -364,6 +409,10 @@ static std::vector<std::string> texto_painel() {
   L.push_back("4 P.comb   5 cabecote  6 T.oleo");
   L.push_back("7 bateria  8 sync     9 ECU muda");
   L.push_back("P ou F12  salvar imagem da tela");
+  L.push_back("V  velocidade do ESP32 liga/desliga");
+  if (opcoes.cpu_esp32) { snprintf(b, sizeof b, "Processador: como o ESP32 (%.0fx mais lento que o PC)", fator_esp32 * opcoes.ajuste_cpu); L.push_back(b); }
+  else L.push_back("Processador: velocidade do PC (irreal)");
+  snprintf(b, sizeof b, "Quadros por segundo na tela: %.1f", qps_tela); L.push_back(b);
   L.push_back(opcoes.spi_mhz > 0 ? "SPI emulado a " + std::to_string(opcoes.spi_mhz) + " MHz (como no ESP32)" : std::string("SPI sem limite de velocidade"));
   L.push_back("");
   if (millis() < mensagem_ate) L.push_back(mensagem_rodape);
@@ -380,12 +429,18 @@ static void sim_tick(bool forcar) {
     if (!plat_processar_eventos()) { saindo = true; std::exit(0); }
     int k;
     while ((k = plat_proxima_tecla()) != 0) {
-      if (k == 100) capturar_tela(); else speeduino_tecla(k);
+      if (k == 100) capturar_tela();
+      else if (k == 101) {
+        opcoes.cpu_esp32 = !opcoes.cpu_esp32;
+        mensagem_rodape = opcoes.cpu_esp32 ? "Velocidade do ESP32: ligada" : "Velocidade do ESP32: desligada (velocidade do PC)";
+        mensagem_ate = millis() + 3000;
+      } else speeduino_tecla(k);
     }
   }
   montar_canvas();
   while (!teclas_programadas.empty() && agora >= teclas_programadas.front().first) {
-    speeduino_tecla(teclas_programadas.front().second);
+    if (teclas_programadas.front().second == 101) opcoes.cpu_esp32 = !opcoes.cpu_esp32;
+    else speeduino_tecla(teclas_programadas.front().second);
     teclas_programadas.erase(teclas_programadas.begin());
   }
   if (!opcoes.sem_janela) plat_apresentar(canvas.data(), canvas_w(), canvas_h(), texto_painel());
@@ -416,7 +471,13 @@ int main(int argc, char** argv) {
         teclas_programadas.push_back({std::stoul(it.substr(0, c)), std::stoi(it.substr(c + 1))}); p = q + 1; }
     } else if (a == "--duracao" && i + 1 < argc) opcoes.duracao_ms = std::stoul(argv[++i]);
     else if (a == "--spi-mhz" && i + 1 < argc) opcoes.spi_mhz = atoi(argv[++i]);
+    else if (a == "--velocidade-pc") opcoes.cpu_esp32 = false;
+    else if (a == "--ajuste-cpu" && i + 1 < argc) opcoes.ajuste_cpu = atof(argv[++i]);
   }
+  fator_esp32 = sim_calibra_fator_esp32();
+  std::printf("Calibracao: o ESP32 desenha o painel ~%.0fx mais devagar que este PC%s\n", fator_esp32,
+              opcoes.cpu_esp32 ? " (simulando essa velocidade; tecla V desliga)" : "");
+  std::fflush(stdout);
   if (opcoes.sem_janela && opcoes.duracao_ms == 0) opcoes.duracao_ms = 10000;
   std::fill(gram, gram + PAINEL_W * PAINEL_H, 0x000000);
   if (!opcoes.sem_janela && !plat_iniciar(canvas_w(), canvas_h(), opcoes)) {
@@ -424,10 +485,17 @@ int main(int argc, char** argv) {
     return 1;
   }
   t0 = std::chrono::steady_clock::now();
+  t_ponto = t0; esperando_ponto = seg_esperando;
   setup();
   for (;;) {
     if (!speeduino_firmware_pediu_dados()) sim_injetar_variaveis(speeduino_estado());
+    uint64_t px0 = bytes_pixel;
+    t_ponto = std::chrono::steady_clock::now(); esperando_ponto = seg_esperando;
     loop();
+    estica_cpu();
+    static unsigned long t_qps = 0; static int quadros = 0;
+    if (bytes_pixel != px0) quadros++;
+    if (millis() - t_qps >= 1000) { qps_tela = quadros * 1000.0 / (millis() - t_qps); quadros = 0; t_qps = millis(); }
     sim_tick();
   }
 }

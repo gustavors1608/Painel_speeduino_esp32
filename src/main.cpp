@@ -348,6 +348,7 @@ static void desenha_crit(const CritC& c) {
 
 // ---------------- desenha a cena numa área ----------------
 static int linhas_buf = 0;  // altura do buffer de desenho que conseguiu ser criado
+static void comunicacao();
 static void desenha_area(const Cena& c, int x0, int y0, int w, int h) {
   if (linhas_buf <= 0) return;  // sem buffer de desenho (faltou memória)
   for (int y = y0; y < y0 + h; y += linhas_buf) {
@@ -365,6 +366,9 @@ static void desenha_area(const Cena& c, int x0, int y0, int w, int h) {
     }
     spr.resetViewport();
     spr.pushSprite(x0, y, 0, 0, w, hs);
+    // Desenhar um quadro leva dezenas de ms no ESP32: atende o Bluetooth entre as faixas,
+    // senão cada troca de pedido e resposta esperaria um quadro inteiro.
+    comunicacao();
   }
 }
 
@@ -492,7 +496,11 @@ static void comunicacao() {
     case PEDIU:
       while (SerialBT.available()) {
         t_ult_byte = agora;
-        if (SerialBT.read() == 'A') { estado = RECEBENDO; t_resposta = agora; return; }
+        if (SerialBT.read() == 'A') { estado = RECEBENDO; t_resposta = agora; break; }
+      }
+      if (estado == RECEBENDO) {  // se o pacote já chegou inteiro, lê agora mesmo
+        if (SerialBT.available() >= PK_TAM) comunicacao();
+        return;
       }
       if (agora - t_pedido > TIMEOUT_PEDIDO_MS) { estado = DRENANDO; t_ult_byte = agora; }
       return;

@@ -36,7 +36,7 @@ if not exist build\tft_espi_v2.o (
 )
 
 echo Compilando o firmware e o simulador...
-g++ %FLAGS% ..\src\main.cpp core\sim_core.cpp core\speeduino_fake.cpp core\sim_injecao_nenhuma.cpp core\sim_windows.cpp build\tft_espi_v2.o -o build\simulador.exe %LINK%
+g++ %FLAGS% ..\src\main.cpp core\sim_core.cpp core\speeduino_fake.cpp core\sim_injecao_nenhuma.cpp core\sim_calibra.cpp core\sim_windows.cpp build\tft_espi_v2.o -o build\simulador.exe %LINK%
 if errorlevel 1 goto erro
 
 echo Abrindo o simulador...
