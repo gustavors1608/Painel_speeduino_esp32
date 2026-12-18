@@ -82,6 +82,8 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
 }
 
 bool plat_iniciar(int largura, int altura, const OpcoesSim&) {
+  // Sem isto o Windows (escala de 125%/150%) estica a janela e borra a imagem
+  SetProcessDPIAware();
   timeBeginPeriod(1);
   cw = largura; ch = altura;
   HINSTANCE inst = GetModuleHandleA(nullptr);

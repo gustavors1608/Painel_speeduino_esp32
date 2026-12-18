@@ -208,10 +208,13 @@ static void desenha_dial(int i, const DialC& d) {
   float op = d.opac / 255.0f;
   uint32_t fundo_dial = d.est == EST_CRITICO ? mistura(K_DIAL, K_RED, 0.18f) : K_DIAL;
   spr.fillSmoothCircle(cx, cy, R + (int)(8 * e), c16(fundo_dial));
-  spr.drawArc(cx, cy, R + (int)(8 * e), R + (int)(6 * e), 0, 360, c16(mistura(K_DIAL, K_DIAL_BORDA, op)), 0x00FFFFFF, true);
+  // Atenção: o drawArc da TFT_eSPI NÃO lê o fundo; a borda suavizada mistura com a cor de fundo passada.
+  // (0x00FFFFFF aqui vira branco e deixa a borda serrilhada e clara.)
+  uint16_t bg = c16(fundo_dial);
+  spr.drawArc(cx, cy, R + (int)(8 * e), R + (int)(6 * e), 0, 360, c16(mistura(K_DIAL, K_DIAL_BORDA, op)), bg, true);
   if (R > 10) {
     uint32_t ct = mistura(fundo_dial, K_TRILHO, op);
-    spr.drawArc(cx, cy, R + (int)(4 * e), R - (int)(4 * e), ARCO_INI, ARCO_FIM, c16(ct), 0x00FFFFFF, true);
+    spr.drawArc(cx, cy, R + (int)(4 * e), R - (int)(4 * e), ARCO_INI, ARCO_FIM, c16(ct), bg, true);
     float a0 = ARCO_INI * DEG_TO_RAD, a1 = ARCO_FIM * DEG_TO_RAD;
     linha(cx - R * sinf(a0), cy + R * cosf(a0), cx - R * sinf(a0), cy + R * cosf(a0), 8 * e, ct);
     linha(cx - R * sinf(a1), cy + R * cosf(a1), cx - R * sinf(a1), cy + R * cosf(a1), 8 * e, ct);
@@ -219,9 +222,10 @@ static void desenha_dial(int i, const DialC& d) {
   if (d.modo == MODO_ESQUELETO) return;
   uint32_t cor = d.est == EST_ATENCAO ? K_AMB : d.est == EST_CRITICO ? K_RED : g.cor;
   if (d.ang > ARCO_INI + 1 && d.est != EST_APAGADO) {
-    spr.drawArc(cx, cy, R + 9, R - 9, ARCO_INI, d.ang, c16(mistura(fundo_dial, cor, 0.10f)), 0x00FFFFFF, true);
-    spr.drawArc(cx, cy, R + 6, R - 6, ARCO_INI, d.ang, c16(mistura(fundo_dial, cor, 0.28f)), 0x00FFFFFF, true);
-    spr.drawArc(cx, cy, R + 3, R - 3, ARCO_INI, d.ang, c16(cor), 0x00FFFFFF, true);
+    uint32_t g1 = mistura(fundo_dial, cor, 0.10f), g2 = mistura(fundo_dial, cor, 0.28f);
+    spr.drawArc(cx, cy, R + 9, R - 9, ARCO_INI, d.ang, c16(g1), bg, true);
+    spr.drawArc(cx, cy, R + 6, R - 6, ARCO_INI, d.ang, c16(g2), c16(g1), true);
+    spr.drawArc(cx, cy, R + 3, R - 3, ARCO_INI, d.ang, c16(cor), c16(g2), true);
     float a0 = ARCO_INI * DEG_TO_RAD, a1 = d.ang * DEG_TO_RAD;
     linha(cx - R * sinf(a0), cy + R * cosf(a0), cx - R * sinf(a0), cy + R * cosf(a0), 6, cor);
     linha(cx - R * sinf(a1), cy + R * cosf(a1), cx - R * sinf(a1), cy + R * cosf(a1), 6, cor);

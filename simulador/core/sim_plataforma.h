@@ -6,6 +6,7 @@
 
 struct OpcoesSim {
   int escala = 2;                 // zoom da tela
+  bool nitido = false;            // true = pixels exatos (blocos); false = ampliação suave
   bool sem_janela = false;        // modo teste: grava imagens em vez de abrir janela
   std::string pasta_quadros;      // modo teste: onde gravar
   std::vector<unsigned long> instantes_captura;  // modo teste: ms em que gravar

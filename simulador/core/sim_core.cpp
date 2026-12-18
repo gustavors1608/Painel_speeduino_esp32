@@ -207,14 +207,44 @@ static void montar_canvas() {
   for (int y = BARRA_LED + MARGEM - 4; y < BARRA_LED + MARGEM + TELA_H * s + 4; y++)
     for (int x = MARGEM - 4; x < MARGEM + TELA_W * s + 4; x++) canvas[(size_t)y * W + x] = 0x0b0b0c;
   // tela
-  for (int Y = 0; Y < TELA_H; Y++)
-    for (int X = 0; X < TELA_W; X++) {
-      uint32_t c = pixel_tela(X, Y);
-      for (int dy = 0; dy < s; dy++) {
-        uint32_t* linha = &canvas[(size_t)(BARRA_LED + MARGEM + Y * s + dy) * W + MARGEM + X * s];
-        for (int dx = 0; dx < s; dx++) linha[dx] = c;
+  if (s == 1 || opcoes.nitido) {
+    // Pixels exatos (blocos s x s)
+    for (int Y = 0; Y < TELA_H; Y++)
+      for (int X = 0; X < TELA_W; X++) {
+        uint32_t c = pixel_tela(X, Y);
+        for (int dy = 0; dy < s; dy++) {
+          uint32_t* linha = &canvas[(size_t)(BARRA_LED + MARGEM + Y * s + dy) * W + MARGEM + X * s];
+          for (int dx = 0; dx < s; dx++) linha[dx] = c;
+        }
+      }
+  } else {
+    // Ampliação suave (bilinear): no monitor do PC cada pixel da tela vira um bloco;
+    // na tela real de 3,5" os pixels são bem menores, então a imagem suave fica mais parecida.
+    static std::vector<uint32_t> fonte;
+    fonte.resize((size_t)TELA_W * TELA_H);
+    for (int Y = 0; Y < TELA_H; Y++)
+      for (int X = 0; X < TELA_W; X++) fonte[(size_t)Y * TELA_W + X] = pixel_tela(X, Y);
+    for (int y = 0; y < TELA_H * s; y++) {
+      float fy = (y + 0.5f) / s - 0.5f;
+      int y0 = (int)std::floor(fy); float wy = fy - y0;
+      int ya = std::max(0, y0), yb = std::min(TELA_H - 1, y0 + 1);
+      uint32_t* linha = &canvas[(size_t)(BARRA_LED + MARGEM + y) * W + MARGEM];
+      for (int x = 0; x < TELA_W * s; x++) {
+        float fx = (x + 0.5f) / s - 0.5f;
+        int x0 = (int)std::floor(fx); float wx = fx - x0;
+        int xa = std::max(0, x0), xb = std::min(TELA_W - 1, x0 + 1);
+        uint32_t c00 = fonte[(size_t)ya * TELA_W + xa], c10 = fonte[(size_t)ya * TELA_W + xb];
+        uint32_t c01 = fonte[(size_t)yb * TELA_W + xa], c11 = fonte[(size_t)yb * TELA_W + xb];
+        uint32_t out = 0;
+        for (int sh = 0; sh <= 16; sh += 8) {
+          float a = ((c00 >> sh) & 255) * (1 - wx) + ((c10 >> sh) & 255) * wx;
+          float b = ((c01 >> sh) & 255) * (1 - wx) + ((c11 >> sh) & 255) * wx;
+          out |= (uint32_t)(a * (1 - wy) + b * wy + 0.5f) << sh;
+        }
+        linha[x] = out;
       }
     }
+  }
   // LEDs do shift light
   int n = sim_num_leds > 0 ? std::min(sim_num_leds, 64) : 5;
   int raio = 12, espaco = 44;
@@ -372,6 +402,7 @@ static void sim_tick(bool forcar) {
 int main(int argc, char** argv) {
   for (int i = 1; i < argc; i++) {
     std::string a = argv[i];
+    if (a == "--nitido") opcoes.nitido = true;
     if (a == "--escala" && i + 1 < argc) opcoes.escala = std::max(1, std::min(4, atoi(argv[++i])));
     else if (a == "--sem-janela" && i + 1 < argc) { opcoes.sem_janela = true; opcoes.pasta_quadros = argv[++i]; }
     else if (a == "--capturar" && i + 1 < argc) {  // lista de ms separados por vírgula

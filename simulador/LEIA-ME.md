@@ -21,7 +21,7 @@ Na primeira vez, se aparecer "Nao encontrei o compilador g++":
 2. Execute e extraia a pasta `w64devkit` **dentro desta pasta `simulador`**.
 3. Rode o `compilar_e_rodar.bat` de novo. Não precisa instalar nada.
 
-Opções: `build\simulador.exe --escala 3` (zoom 1 a 4) e `--spi-mhz 0` (desliga o limite do SPI).
+Opções: `build\simulador.exe --escala 3` (zoom 1 a 4), `--nitido` (mostra os pixels exatos, em blocos; o padrão é ampliação suave, mais parecida com a tela real de 3,5") e `--spi-mhz 0` (desliga o limite do SPI).
 
 ## Teclas
 
