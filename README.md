@@ -99,8 +99,11 @@ está na tela e redesenha só os retângulos que mudaram. Cada retângulo é mon
 - Fontes e ícones têm 16 níveis de transparência, para bordas suaves; são gerados por
   [`ferramentas/gerar_recursos.py`](ferramentas/gerar_recursos.py) a partir da FreeSans e dos ícones SVG.
 - A ILI9488 por SPI recebe 3 bytes por pixel: a tela inteira custa uns 92 ms a 40 MHz, por isso o redesenho parcial.
-- Velocidade estimada no ESP32 (desenho medido no QEMU + SPI a 40 MHz): uns 4 a 6 quadros por segundo com
-  os relógios mexendo e 20 com o alerta crítico parado na tela. O simulador reproduz essa velocidade (tecla `V`).
+- Quando um relógio só muda o ponteiro ou o número, só esses pedaços são redesenhados (e não o relógio inteiro).
+- O fundo degradê e os pixels suavizados são escritos direto no buffer, e o fundo não é calculado embaixo dos
+  relógios. Na TFT_eSPI local, `drawArc` e `fillSmoothCircle` pulam as linhas fora da faixa sendo desenhada.
+- Velocidade estimada no ESP32 (desenho medido no QEMU + SPI a 40 MHz): uns 20 quadros por segundo com os
+  relógios mexendo (eram 4 a 6 antes da otimização). O simulador reproduz essa velocidade (tecla `V`).
 
 ## Estrutura
 

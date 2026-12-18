@@ -4,15 +4,18 @@ O simulador usa `CICLOS_ESP32` (em `core/sim_calibra.cpp`) para saber quanto o E
 desenhar algumas cenas do painel. Esses números vêm daqui: o `medir_desenho.cpp` roda o desenho do
 firmware (sem enviar para a tela) no **QEMU do ESP32** e conta as instruções de cada cena.
 
-Resultado de 2026-12-18 (Arduino-ESP32 2.0.17, 240 MHz):
+Resultado de 2026-12-18 (Arduino-ESP32 2.0.17, 240 MHz), antes e depois da otimização do desenho:
 
-| Cena | Pixels | Ciclos | Tempo no ESP32 |
+| Cena | Pixels | Antes | Depois |
 |---|---|---|---|
-| Tela inteira | 153.600 | 42,0 M | 175 ms |
-| Relógio do turbo | 38.809 | 18,3 M | 76 ms |
-| Relógio do lambda | 22.201 | 10,3 M | 43 ms |
-| Um cartão | 5.336 | 1,2 M | 5 ms |
-| Tela inteira com alerta crítico | 153.600 | 57,8 M | 241 ms |
+| Tela inteira | 153.600 | 42,0 M ciclos (175 ms) | 19,6 M (82 ms) |
+| Relógio do turbo | 38.809 | 18,3 M (76 ms) | 6,1 M (26 ms) |
+| Relógio do lambda | 22.201 | 10,3 M (43 ms) | 3,6 M (15 ms) |
+| Um cartão | 5.336 | 1,2 M (5 ms) | 0,9 M (4 ms) |
+| Tela inteira com alerta crítico | 153.600 | 57,8 M (241 ms) | 25,4 M (106 ms) |
+
+Além disso, agora um relógio que só mudou o ponteiro e o número redesenha uns 3 a 6 mil pixels em vez
+de 22 a 39 mil.
 
 Mais o envio pelo SPI a 40 MHz (3 bytes por pixel): a tela inteira leva mais uns 92 ms.
 

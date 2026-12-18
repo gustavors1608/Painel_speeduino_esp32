@@ -55,10 +55,18 @@ static bool pisca(uint32_t agora, float hz) { return ((uint32_t)(agora * hz * 2 
 // =====================================================================
 static int CX0, CY0, CX1, CY1;  // área sendo desenhada agora (fim exclusivo)
 static bool visivel(int x, int y, int w, int h) { return x < CX1 && x + w > CX0 && y < CY1 && y + h > CY0; }
+// Acesso direto ao buffer do sprite (bem mais rápido que drawPixel/readPixel, que conferem
+// viewport e coordenadas a cada pixel). O pixel (CX0, CY0) da tela é o primeiro do buffer;
+// a TFT_eSprite guarda as cores de 16 bits com os bytes trocados.
+static const int LARG_BUF = 480;
+static uint16_t* BUF = nullptr;
+static inline uint16_t* end_px(int x, int y) { return BUF + (y - CY0) * LARG_BUF + (x - CX0); }
+static inline uint16_t troca(uint16_t c) { return (uint16_t)((c >> 8) | (c << 8)); }
 static inline void ponto(int x, int y, uint8_t a, uint16_t cor) {
   if (x < CX0 || x >= CX1 || y < CY0 || y >= CY1 || !a) return;
-  if (a >= 250) { spr.drawPixel(x, y, cor); return; }
-  spr.drawPixel(x, y, spr.alphaBlend(a, cor, spr.readPixel(x, y)));
+  uint16_t* p = end_px(x, y);
+  if (a >= 250) { *p = troca(cor); return; }
+  *p = troca(spr.alphaBlend(a, cor, troca(*p)));
 }
 
 
@@ -84,17 +92,39 @@ static void linha(float ax, float ay, float bx, float by, float larg, uint32_t c
 // Fundo: degradê radial com pontilhado para não formar faixas
 static const uint8_t BAYER[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 static bool fundo_preto = false;
-static void desenha_fundo() {
+// Disco que vai ser pintado por cima, opaco (o fundo de cada relógio): o fundo da tela não precisa
+// ser calculado ali dentro.
+struct Disco { int16_t cx, cy, r; };
+static inline uint16_t pixel_fundo(int x, float fy, const uint8_t* bay, const float* FX2) {
+  float t = sqrtf(FX2[x] + fy); if (t > 1) t = 1;
+  float d = (bay[x & 3] - 7.5f) / 16.0f;
+  int r = (int)(20 - 18 * t + d * 8), g = (int)(27 - 24 * t + d * 4), b = (int)(36 - 32 * t + d * 8);
+  r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
+  return troca(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+static void desenha_fundo(const Disco* discos = nullptr, int n_discos = 0) {
+  static float FX2[480]; static bool fx_pronto = false;
+  if (!fx_pronto) { for (int x = 0; x < 480; x++) { float fx = (x - 240) / 336.0f; FX2[x] = fx * fx; } fx_pronto = true; }
   for (int y = CY0; y < CY1; y++) {
+    uint16_t* linha_buf = end_px(CX0, y);
+    if (fundo_preto) { memset(linha_buf, 0, (CX1 - CX0) * 2); continue; }
     float fy = (y - 144) / 224.0f; fy *= fy;
-    for (int x = CX0; x < CX1; x++) {
-      if (fundo_preto) { spr.drawPixel(x, y, 0); continue; }
-      float fx = (x - 240) / 336.0f;
-      float t = sqrtf(fx * fx + fy); if (t > 1) t = 1;
-      float d = (BAYER[y & 3][x & 3] - 7.5f) / 16.0f;
-      int r = (int)(20 - 18 * t + d * 8), g = (int)(27 - 24 * t + d * 4), b = (int)(36 - 32 * t + d * 8);
-      r = r < 0 ? 0 : r; g = g < 0 ? 0 : g; b = b < 0 ? 0 : b;
-      spr.drawPixel(x, y, ((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+    const uint8_t* bay = BAYER[y & 3];
+    // trechos [ini, fim] desta linha cobertos pelos discos, em ordem de x
+    int ini[3], fim[3], n = 0;
+    for (int k = 0; k < n_discos && n < 3; k++) {
+      int dy = y - discos[k].cy, r = discos[k].r;
+      if (dy < -r || dy > r) continue;
+      int m = (int)sqrtf((float)(r * r - dy * dy));
+      int a = discos[k].cx - m, b = discos[k].cx + m, j = n++;
+      while (j > 0 && ini[j - 1] > a) { ini[j] = ini[j - 1]; fim[j] = fim[j - 1]; j--; }
+      ini[j] = a; fim[j] = b;
+    }
+    int x = CX0;
+    for (int k = 0; k <= n; k++) {
+      int ate = k < n ? std::min(ini[k], CX1) : CX1;  // desenha até antes do próximo trecho coberto
+      for (; x < ate; x++) linha_buf[x - CX0] = pixel_fundo(x, fy, bay, FX2);
+      if (k < n && fim[k] + 1 > x) x = fim[k] + 1;
     }
   }
 }
@@ -319,12 +349,14 @@ static void desenha_faixa(const FaixaC& f) {
 
 // ---------------- alerta crítico (tela inteira) ----------------
 static void escurece() {  // 72% de preto por cima de tudo que já foi desenhado
-  for (int y = CY0; y < CY1; y++)
-    for (int x = CX0; x < CX1; x++) {
-      uint16_t p = spr.readPixel(x, y);
+  for (int y = CY0; y < CY1; y++) {
+    uint16_t* q = end_px(CX0, y);
+    for (int x = CX0; x < CX1; x++, q++) {
+      uint16_t p = troca(*q);
       uint16_t r = (p >> 11) & 31, g = (p >> 5) & 63, b = p & 31;
-      spr.drawPixel(x, y, ((r * 72 / 256) << 11) | ((g * 72 / 256) << 5) | (b * 72 / 256));
+      *q = troca(((r * 72 / 256) << 11) | ((g * 72 / 256) << 5) | (b * 72 / 256));
     }
+  }
 }
 static void desenha_crit(const CritC& c) {
   if (!c.ativo) return;
@@ -349,22 +381,35 @@ static void desenha_crit(const CritC& c) {
 // ---------------- desenha a cena numa área ----------------
 static int linhas_buf = 0;  // altura do buffer de desenho que conseguiu ser criado
 static void comunicacao();
+// Desenha no buffer a faixa (x0, y)-(x0+w, y+hs) da tela; hs <= linhas_buf
+static void desenha_banda(const Cena& c, int x0, int y, int w, int hs) {
+  CX0 = x0; CY0 = y; CX1 = x0 + w; CY1 = y + hs;
+  spr.setViewport(-x0, -y, x0 + w, y + hs, true);
+  BUF = (uint16_t*)spr.getPointer();
+  fundo_preto = c.preto;
+  Disco discos[3]; int nd = 0;
+  for (int i = 0; i < 3; i++) {
+    const DialC& d = c.dial[i];
+    if (d.opac == 0) continue;
+    float e = d.escala / 100.0f;
+    int R = (int)(DG[i].R * e + 0.5f);
+    discos[nd++] = {d.x, d.y, (int16_t)(R + (int)(8 * e) - 2)};  // 2 px para dentro da borda suavizada
+  }
+  desenha_fundo(discos, nd);
+  if (!c.preto) {
+    desenha_topo(c);
+    desenha_dial(0, c.dial[0]); desenha_dial(2, c.dial[2]); desenha_dial(1, c.dial[1]);
+    for (int i = 0; i < 5; i++) desenha_card(i, c.card[i]);
+    desenha_faixa(c.faixa);
+    desenha_crit(c.crit);
+  }
+  spr.resetViewport();
+}
 static void desenha_area(const Cena& c, int x0, int y0, int w, int h) {
   if (linhas_buf <= 0) return;  // sem buffer de desenho (faltou memória)
   for (int y = y0; y < y0 + h; y += linhas_buf) {
     int hs = std::min(linhas_buf, y0 + h - y);
-    CX0 = x0; CY0 = y; CX1 = x0 + w; CY1 = y + hs;
-    spr.setViewport(-x0, -y, x0 + w, y + hs, true);
-    fundo_preto = c.preto;
-    desenha_fundo();
-    if (!c.preto) {
-      desenha_topo(c);
-      desenha_dial(0, c.dial[0]); desenha_dial(2, c.dial[2]); desenha_dial(1, c.dial[1]);
-      for (int i = 0; i < 5; i++) desenha_card(i, c.card[i]);
-      desenha_faixa(c.faixa);
-      desenha_crit(c.crit);
-    }
-    spr.resetViewport();
+    desenha_banda(c, x0, y, w, hs);
     spr.pushSprite(x0, y, 0, 0, w, hs);
     // Desenhar um quadro leva dezenas de ms no ESP32: atende o Bluetooth entre as faixas,
     // senão cada troca de pedido e resposta esperaria um quadro inteiro.
@@ -374,7 +419,8 @@ static void desenha_area(const Cena& c, int x0, int y0, int w, int h) {
 
 // Lista de áreas sujas do quadro
 struct Ret { int16_t x, y, w, h; };
-static Ret sujas[32]; static int n_sujas = 0;
+static const int MAX_SUJAS = 48;
+static Ret sujas[MAX_SUJAS]; static int n_sujas = 0;
 static void marca(int x, int y, int w, int h) {
   if (x < 0) { w += x; x = 0; } if (y < 0) { h += y; y = 0; }
   if (x + w > 480) w = 480 - x; if (y + h > 320) h = 320 - y;
@@ -384,8 +430,51 @@ static void marca(int x, int y, int w, int h) {
     if (x >= r.x && y >= r.y && x + w <= r.x + r.w && y + h <= r.y + r.h) return;
     if (r.x >= x && r.y >= y && r.x + r.w <= x + w && r.y + r.h <= y + h) { r = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h}; return; }
   }
-  if (n_sujas == 32) { n_sujas = 0; marca(0, 0, 480, 320); return; }
+  if (n_sujas == MAX_SUJAS) { n_sujas = 0; marca(0, 0, 480, 320); return; }
   sujas[n_sujas++] = {(int16_t)x, (int16_t)y, (int16_t)w, (int16_t)h};
+}
+
+// Retângulo que contém o anel entre os raios ri e re, do ângulo a0 ao a1 (graus da TFT_eSPI:
+// 0 = embaixo, sentido horário), com folga para a borda suavizada e as pontas redondas.
+static void marca_arco(int cx, int cy, int ri, int re, int a0, int a1) {
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+  auto inclui = [&](float ang, int r) {
+    float a = ang * DEG_TO_RAD, px = cx - r * sinf(a), py = cy + r * cosf(a);
+    x0 = std::min(x0, px); x1 = std::max(x1, px); y0 = std::min(y0, py); y1 = std::max(y1, py);
+  };
+  for (int r : {ri, re}) { inclui(a0, r); inclui(a1, r); }
+  for (int q = 0; q <= 360; q += 90) if (q > a0 && q < a1) inclui(q, re);  // passou por um ponto cardeal
+  const int F = 5;
+  marca((int)floorf(x0) - F, (int)floorf(y0) - F, (int)ceilf(x1 - x0) + 2 * F + 1, (int)ceilf(y1 - y0) + 2 * F + 1);
+}
+// Relógio que só mudou o ponteiro, o número ou o pico: marca só essas partes (bem menos pixels
+// para calcular e mandar pelo SPI do que o relógio inteiro).
+static bool marca_dial_parcial(int i, const DialC& a, const DialC& b) {
+  if (a.x != b.x || a.y != b.y || a.escala != 100 || b.escala != 100 || a.opac != b.opac || a.modo != b.modo || a.est != b.est) return false;
+  const DialG& g = DG[i];
+  if (a.ang != b.ang) {
+    int lo = std::min(a.ang, b.ang), hi = std::max(a.ang, b.ang);
+    if (lo <= ARCO_INI + 1) lo = ARCO_INI;  // o arco aparece ou some inteiro, com a ponta do começo
+    marca_arco(b.x, b.y, g.R - 10, g.R + 10, lo, hi);
+  }
+  if (a.pico != b.pico) {
+    if (a.pico > ARCO_INI) marca_arco(b.x, b.y, g.R - 11, g.R + 7, a.pico, a.pico);
+    if (b.pico > ARCO_INI) marca_arco(b.x, b.y, g.R - 11, g.R + 7, b.pico, b.pico);
+  }
+  if (strcmp(a.txt, b.txt)) {
+    int base = b.y + (int)(g.px * 0.32f);
+    for (const char* t : {a.txt, b.txt}) {  // área com tinta de cada texto (a fonte é inclinada)
+      int x = b.x - largura_texto(t, *g.f) / 2, x0 = 9999, x1 = -9999, y0 = 9999, y1 = -9999;
+      const char* s = t;
+      while (*s) {
+        const Glifo* gl = glifo(*g.f, le_utf8(s)); if (!gl) continue;
+        if (gl->w) { x0 = std::min(x0, x + gl->xo); x1 = std::max(x1, x + gl->xo + gl->w); y0 = std::min(y0, base + gl->yo); y1 = std::max(y1, base + gl->yo + gl->h); }
+        x += gl->avanco;
+      }
+      if (x1 > x0) marca(x0 - 2, y0 - 2, x1 - x0 + 4, y1 - y0 + 4);
+    }
+  }
+  return true;
 }
 
 static void compara_e_desenha() {
@@ -410,7 +499,7 @@ static void compara_e_desenha() {
       if ((a.ic_opac[11] > 0) != (b.ic_opac[11] > 0)) marca(326, 6, 1, 23);
     }
     for (int i = 0; i < 3; i++)
-      if (memcmp(&a.dial[i], &b.dial[i], sizeof(DialC))) {
+      if (memcmp(&a.dial[i], &b.dial[i], sizeof(DialC)) && !marca_dial_parcial(i, a.dial[i], b.dial[i])) {
         int x, y, w, h; ret_dial(a.dial[i], i, x, y, w, h); marca(x, y, w, h);
         ret_dial(b.dial[i], i, x, y, w, h); marca(x, y, w, h);
       }

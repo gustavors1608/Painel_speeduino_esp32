@@ -7,21 +7,7 @@
 
 static uint32_t desenha_sem_spi(const Cena& c, int x0, int y0, int w, int h) {
   uint32_t t = ESP.getCycleCount();
-  for (int y = y0; y < y0 + h; y += linhas_buf) {
-    int hs = std::min(linhas_buf, y0 + h - y);
-    CX0 = x0; CY0 = y; CX1 = x0 + w; CY1 = y + hs;
-    spr.setViewport(-x0, -y, x0 + w, y + hs, true);
-    fundo_preto = c.preto;
-    desenha_fundo();
-    if (!c.preto) {
-      desenha_topo(c);
-      desenha_dial(0, c.dial[0]); desenha_dial(2, c.dial[2]); desenha_dial(1, c.dial[1]);
-      for (int i = 0; i < 5; i++) desenha_card(i, c.card[i]);
-      desenha_faixa(c.faixa);
-      desenha_crit(c.crit);
-    }
-    spr.resetViewport();
-  }
+  for (int y = y0; y < y0 + h; y += linhas_buf) desenha_banda(c, x0, y, w, std::min(linhas_buf, y0 + h - y));
   return ESP.getCycleCount() - t;
 }
 static void mede(const char* nome, int x, int y, int w, int h) {

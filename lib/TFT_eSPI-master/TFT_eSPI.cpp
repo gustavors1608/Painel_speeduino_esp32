@@ -4161,6 +4161,11 @@ void TFT_eSPI::drawArc(int32_t x, int32_t y, int32_t r, int32_t ir,
     // Find and track arc zone start point
     while ((r - xs) * (r - xs) + dy2 >= r1) xs++;
 
+    // Painel Brasília: pula as linhas fora da área visível (viewport). Num sprite desenhado em
+    // faixas, o arco inteiro era percorrido em cada faixa só para ter os pixels descartados.
+    { int32_t yb = y - cy + r + _yDatum, yt = y + cy - r + _yDatum;
+      if ((yb < _vpY || yb >= _vpH) && (yt < _vpY || yt >= _vpH)) continue; }
+
     for (int32_t cx = xs; cx < r; cx++)
     {
       // Calculate radius^2
@@ -4259,6 +4264,9 @@ void TFT_eSPI::fillSmoothCircle(int32_t x, int32_t y, int32_t r, uint32_t color,
   
   for (int32_t cy = r - 1; cy > 0; cy--)
   {
+    // Painel Brasília: pula as linhas fora da área visível (viewport), como no drawArc
+    { int32_t yb = y - cy + r + _yDatum, yt = y + cy - r + _yDatum;
+      if ((yb < _vpY || yb >= _vpH) && (yt < _vpY || yt >= _vpH)) continue; }
     int32_t dy2 = (r - cy) * (r - cy);
     for (cx = xs; cx < r; cx++)
     {
