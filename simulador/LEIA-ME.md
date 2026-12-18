@@ -36,6 +36,7 @@ Opções: `build\simulador.exe --escala 3` (zoom 1 a 4), `--nitido` (mostra os p
 | T | esquenta motor e óleo |
 | R | reinicia o roteiro |
 | 1 a 9 | liga/desliga uma falha (abaixo); 0 limpa todas |
+| I ou F5 | liga a chave de novo: reinicia o ESP32 do zero e mostra a partida |
 | P ou F12 | salva a imagem da tela em `capturas\` |
 
 Falhas: 1 pressão de óleo, 2 mistura pobre, 3 overboost, 4 pressão de combustível,

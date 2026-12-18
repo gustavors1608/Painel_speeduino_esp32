@@ -6,6 +6,8 @@
 #include <windows.h>
 #include <mmsystem.h>
 #include <deque>
+#include <cstdio>
+#include <cstdlib>
 #include "sim_plataforma.h"
 #include "speeduino_fake.h"
 
@@ -51,6 +53,18 @@ static void desenhar(HDC dc) {
   DeleteDC(mem);
 }
 
+// Reinicia o simulador inteiro (como desligar e ligar a chave): abre uma cópia nova no mesmo lugar e fecha esta
+static void reiniciar_esp(HWND h) {
+  RECT r; GetWindowRect(h, &r);
+  char pos[32]; snprintf(pos, sizeof pos, "%ld,%ld", (long)r.left, (long)r.top);
+  SetEnvironmentVariableA("SIM_POS_JANELA", pos);
+  STARTUPINFOA si = {}; si.cb = sizeof si; PROCESS_INFORMATION pi = {};
+  if (CreateProcessA(nullptr, GetCommandLineA(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi)) {
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    DestroyWindow(h);
+  }
+}
+
 static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
   switch (msg) {
     case WM_DESTROY: PostQuitMessage(0); return 0;
@@ -74,6 +88,7 @@ static LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         case 'X': teclas.push_back(TECLA_X); break;
         case 'L': teclas.push_back(TECLA_L); break;
         case 'P': case VK_F12: teclas.push_back(100); break;
+        case 'I': case VK_F5: reiniciar_esp(h); break;   // desliga e liga a chave: reinicia o ESP32 do zero
         case VK_ESCAPE: DestroyWindow(h); break;
       }
       return 0;
@@ -96,8 +111,10 @@ bool plat_iniciar(int largura, int altura, const OpcoesSim&) {
   DWORD estilo = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
   RECT r = {0, 0, largura + LARGURA_PAINEL, altura};
   AdjustWindowRect(&r, estilo, FALSE);
+  int px = CW_USEDEFAULT, py = CW_USEDEFAULT;
+  if (const char* pos = getenv("SIM_POS_JANELA")) { long a, b; if (sscanf(pos, "%ld,%ld", &a, &b) == 2) { px = (int)a; py = (int)b; } }
   janela = CreateWindowA("SimPainelBrasilia", "Simulador - Painel Brasilia (ILI9488 480x320)", estilo,
-                         CW_USEDEFAULT, CW_USEDEFAULT, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
+                         px, py, r.right - r.left, r.bottom - r.top, nullptr, nullptr, inst, nullptr);
   if (!janela) return false;
   fonte = CreateFontA(17, 0, 0, 0, FW_NORMAL, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, "Consolas");
   fonte_negrito = CreateFontA(17, 0, 0, 0, FW_BOLD, 0, 0, 0, ANSI_CHARSET, 0, 0, CLEARTYPE_QUALITY, FIXED_PITCH, "Consolas");

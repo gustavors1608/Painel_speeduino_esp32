@@ -357,7 +357,8 @@ static std::vector<std::string> texto_painel() {
   L.push_back("Espaco pausa   M auto/manual");
   L.push_back("Cima/Baixo RPM  Esq/Dir MAP");
   L.push_back("X  chave de mapa Sport/Eco");
-  L.push_back("T  esquenta motor   R reinicia");
+  L.push_back("T  esquenta motor   R zera a ECU");
+  L.push_back("I ou F5  liga a chave de novo");
   L.push_back("FALHAS (liga/desliga, 0 limpa)");
   L.push_back("1 P.oleo   2 pobre   3 overboost");
   L.push_back("4 P.comb   5 cabecote  6 T.oleo");
