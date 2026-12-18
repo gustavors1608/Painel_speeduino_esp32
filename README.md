@@ -27,7 +27,7 @@ O mais grave sempre ganha a tela. Dentro de cada nível vale a ordem da lista.
 
 **Crítico (vermelho):** a tela escurece, a moldura vermelha pisca e uma caixa grande mostra o problema e o valor.
 Ordem: pressão de óleo, perda de sincronismo, pressão de combustível, overboost, cabeçote, óleo, mistura pobre.
-A luz de injeção do topo e os LEDs de shift piscam em vermelho.
+A luz de injeção do topo e os LEDs de shift piscam em vermelho, no mesmo ritmo da moldura da tela e com 50% de brilho para não ofuscar (`BRILHO_LED_CRITICO` no `config.h`).
 
 **Atenção (amarelo):** a leitura fica amarela e uma faixa amarela mostra o valor. Com vários avisos, aparece o
 mais grave e um "+N".

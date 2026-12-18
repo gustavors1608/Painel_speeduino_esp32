@@ -843,14 +843,16 @@ static void monta_cena(uint32_t agora) {
 // =====================================================================
 // LEDs do shift light
 // =====================================================================
-static void atualiza_leds(uint32_t agora) {
-  static uint32_t ult = 0; if (agora - ult < 30) return; ult = agora;
-  bool crit = false; for (int i = 0; i < N_AV; i++) if (AV[i].nivel == 2) crit = true;
+// forcar = acabou de mandar um quadro para a tela: atualiza na hora, para piscar junto com ela
+static void atualiza_leds(uint32_t agora, bool forcar = false) {
+  static uint32_t ult = 0; if (!forcar && agora - ult < 30) return; ult = agora;
   FastLED.clear();
   bool ao_vivo = teve_dados && agora - ultimo_pacote < TEMPO_SEM_DADOS_MS;
-  if (ao_vivo && crit) {
-    FastLED.setBrightness(100);
-    if (pisca(agora, 2)) fill_solid(leds, NUM_LEDS, CRGB(255, 0, 0));
+  if (tela_valida && tela.crit.ativo) {
+    // Alerta crítico: pisca em vermelho junto com a moldura que está na tela agora,
+    // com brilho reduzido para não ofuscar
+    FastLED.setBrightness(BRILHO_LED_CRITICO);
+    if (tela.crit.moldura) fill_solid(leds, NUM_LEDS, CRGB(255, 0, 0));
   } else if (ao_vivo) {
     float r = filtrado.rpm;
     if (r >= RPM_SHIFT) { FastLED.setBrightness(100); if (pisca(agora, 6)) fill_solid(leds, NUM_LEDS, CRGB(255, 0, 0)); }
@@ -975,6 +977,7 @@ void loop() {
     ult_quadro = agora;
     monta_cena(agora);
     compara_e_desenha();
+    atualiza_leds(millis(), true);
     telemetria(agora, millis() - agora);
 #ifdef SIMULADOR_LOG
     static uint32_t q = 0, t0 = 0; q++;

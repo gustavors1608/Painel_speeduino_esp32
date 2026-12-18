@@ -70,6 +70,7 @@ static uint8_t MAC_SPEEDUINO[6] = {0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33};
 #define RPM_LED1 4500   // pontas verdes
 #define RPM_LED2 5000   // + laranjas
 #define RPM_SHIFT 5500  // todos vermelhos
+#define BRILHO_LED_CRITICO 128  // 0-255: alerta crítico pisca junto com a tela a 50%
 
 // ---------------- Desenho ----------------
 // Buffer de desenho: 480 x LINHAS_BUFFER pixels de 16 bits (32 linhas = 30 KB de RAM)
